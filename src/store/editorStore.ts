@@ -151,7 +151,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set(({ project }) => {
       const next = addZoomKeyframe(project, time);
       const newZoom = next.zoomKeyframes.find((zoom) => !project.zoomKeyframes.some((existing) => existing.id === zoom.id));
-      return { project: next, selectedZoomId: newZoom?.id ?? null };
+      return {
+        project: next,
+        selectedZoomId: newZoom?.id ?? null,
+        selectedSegmentId: null,
+        selectedCaptionId: null
+      };
     }),
   updateZoom: (id, patch) => set(({ project }) => ({ project: updateZoomKeyframe(project, id, patch) })),
   deleteZoom: (id) => set(({ project }) => ({ project: deleteZoomKeyframe(project, id), selectedZoomId: null })),
@@ -159,7 +164,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   addCaption: (time) =>
     set(({ project }) => {
       const next = addCaption(project, time);
-      return { project: next, selectedCaptionId: next.captions.at(-1)?.id ?? null };
+      return {
+        project: next,
+        selectedCaptionId: next.captions.at(-1)?.id ?? null,
+        selectedSegmentId: null,
+        selectedZoomId: null
+      };
     }),
   updateCaption: (id, patch) => set(({ project }) => ({ project: updateCaption(project, id, patch) })),
   deleteCaption: (id) => set(({ project }) => ({ project: deleteCaption(project, id), selectedCaptionId: null })),

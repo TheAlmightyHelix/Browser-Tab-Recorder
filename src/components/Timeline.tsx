@@ -46,6 +46,7 @@ export const Timeline = () => {
     if (!duration) return;
     event.preventDefault();
     event.stopPropagation();
+    selectZoom(null);
     scrubToClientX(event.clientX);
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);

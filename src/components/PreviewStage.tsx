@@ -24,6 +24,7 @@ export const PreviewStage = () => {
     setMediaDuration,
     addZoom,
     addCaption,
+    selectZoom,
     updateZoom
   } = useEditorStore();
   const activeCaption = project.captions.find((caption) => currentTime >= caption.start && currentTime <= caption.end);
@@ -140,8 +141,19 @@ export const PreviewStage = () => {
             <>
               {selectedZoom && (
                 <div className="absolute left-4 top-4 z-20 rounded-md border border-yellow-300/40 bg-black/70 px-3 py-2 text-xs text-mist shadow-frame backdrop-blur">
-                  <p className="font-medium text-yellow-200">Set zoom target</p>
-                  <p className="text-mist/60">Click the point you want centered during this zoom.</p>
+                  <div className="flex items-start gap-3">
+                    <div>
+                      <p className="font-medium text-yellow-200">Set zoom target</p>
+                      <p className="text-mist/60">Click the point you want centered during this zoom.</p>
+                    </div>
+                    <button
+                      className="rounded border border-mist/20 px-2 py-1 text-[11px] text-mist/70 transition hover:border-mist/45 hover:text-mist"
+                      type="button"
+                      onClick={() => selectZoom(null)}
+                    >
+                      Done
+                    </button>
+                  </div>
                 </div>
               )}
               <div
