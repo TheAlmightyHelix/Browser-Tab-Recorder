@@ -32,6 +32,13 @@ export const Timeline = () => {
   } = useEditorStore();
   const duration = project.media.duration;
   const timelineRef = useRef<HTMLDivElement | null>(null);
+  const selectedDelete = selectedSegmentId
+    ? { label: "Delete selected clip", run: () => deleteSegment(selectedSegmentId) }
+    : selectedZoomId
+      ? { label: "Delete selected zoom", run: () => deleteZoom(selectedZoomId) }
+      : selectedCaptionId
+        ? { label: "Delete selected caption", run: () => deleteCaption(selectedCaptionId) }
+        : null;
 
   const timeFromClientX = (clientX: number) => {
     const rect = timelineRef.current?.getBoundingClientRect();
@@ -131,36 +138,36 @@ export const Timeline = () => {
     select: () => void;
     update: (nextStart: number, nextEnd: number) => void;
   }) => (event: ReactPointerEvent<HTMLSpanElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      select();
-      const target = event.currentTarget;
-      target.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+    select();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
 
-      const updateFromPointer = (clientX: number) => {
-        const pointerTime = timeFromClientX(clientX);
-        if (edge === "start") {
-          const nextStart = clamp(pointerTime, 0, end - minDuration);
-          update(nextStart, end);
-          setCurrentTime(nextStart);
-          return;
-        }
-        const nextEnd = clamp(pointerTime, start + minDuration, duration);
-        update(start, nextEnd);
-        setCurrentTime(nextEnd);
-      };
-
-      const handleMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
-      const handleUp = () => {
-        target.removeEventListener("pointermove", handleMove);
-        target.removeEventListener("pointerup", handleUp);
-        target.removeEventListener("pointercancel", handleUp);
-      };
-
-      target.addEventListener("pointermove", handleMove);
-      target.addEventListener("pointerup", handleUp);
-      target.addEventListener("pointercancel", handleUp);
+    const updateFromPointer = (clientX: number) => {
+      const pointerTime = timeFromClientX(clientX);
+      if (edge === "start") {
+        const nextStart = clamp(pointerTime, 0, end - minDuration);
+        update(nextStart, end);
+        setCurrentTime(nextStart);
+        return;
+      }
+      const nextEnd = clamp(pointerTime, start + minDuration, duration);
+      update(start, nextEnd);
+      setCurrentTime(nextEnd);
     };
+
+    const handleMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
+    const handleUp = () => {
+      target.removeEventListener("pointermove", handleMove);
+      target.removeEventListener("pointerup", handleUp);
+      target.removeEventListener("pointercancel", handleUp);
+    };
+
+    target.addEventListener("pointermove", handleMove);
+    target.addEventListener("pointerup", handleUp);
+    target.addEventListener("pointercancel", handleUp);
+  };
 
   const moveSegment = (segment: Segment) =>
     beginRangeMove({
@@ -243,23 +250,9 @@ export const Timeline = () => {
             <Scissors size={15} />
           </IconButton>
           <IconButton
-            label="Delete selected segment"
-            disabled={!selectedSegmentId}
-            onClick={() => selectedSegmentId && deleteSegment(selectedSegmentId)}
-          >
-            <Trash2 size={15} />
-          </IconButton>
-          <IconButton
-            label="Delete selected zoom"
-            disabled={!selectedZoomId}
-            onClick={() => selectedZoomId && deleteZoom(selectedZoomId)}
-          >
-            <Trash2 size={15} />
-          </IconButton>
-          <IconButton
-            label="Delete selected caption"
-            disabled={!selectedCaptionId}
-            onClick={() => selectedCaptionId && deleteCaption(selectedCaptionId)}
+            label={selectedDelete?.label ?? "Delete selected timeline object"}
+            disabled={!selectedDelete}
+            onClick={() => selectedDelete?.run()}
           >
             <Trash2 size={15} />
           </IconButton>
