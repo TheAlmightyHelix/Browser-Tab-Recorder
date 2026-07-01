@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultProject } from "../src/lib/defaultProject";
-import { buildFfmpegArgs, writeSubtitleFile } from "./render";
+import { buildFfmpegArgs, buildZoomCropFilter, writeSubtitleFile } from "./render";
 
 describe("render helpers", () => {
   it("builds mp4 ffmpeg args with sizing and captions", () => {
@@ -38,6 +38,25 @@ describe("render helpers", () => {
     expect(args).toContain("trim=start=6:end=10");
     expect(args).toContain("atempo=2.000");
     expect(args).toContain("concat=n=2:v=1:a=1");
+  });
+
+  it("includes zoom crop filters before timeline trims", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "render-test-"));
+    const project = {
+      ...createDefaultProject(),
+      media: { ...createDefaultProject().media, duration: 10 },
+      zoomKeyframes: [{ id: "zoom", time: 2, duration: 3, x: 25, y: 60, scale: 2, easing: "ease" as const }]
+    };
+
+    const filter = buildZoomCropFilter(project);
+    const args = buildFfmpegArgs("/tmp/in.webm", "/tmp/out.mp4", project, dir).join(" ");
+
+    expect(filter).toContain("crop=");
+    expect(filter).toContain("between(t\\,2.000000\\,5.000000)");
+    expect(filter).toContain("0.250000");
+    expect(filter).toContain("0.600000");
+    expect(args.indexOf("crop=")).toBeGreaterThan(-1);
+    expect(args.indexOf("crop=")).toBeLessThan(args.indexOf("trim=start=0:end=10"));
   });
 
   it("writes subtitle files when captions exist", () => {

@@ -54,6 +54,39 @@ const toAssTime = (seconds: number) => {
     .padStart(2, "0")}`;
 };
 
+const ffExprNumber = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback).toFixed(6);
+
+const nestedZoomExpression = (
+  project: Project,
+  fallback: string,
+  valueForZoom: (zoom: Project["zoomKeyframes"][number]) => string
+) =>
+  [...project.zoomKeyframes]
+    .filter((zoom) => !zoom.disabled && zoom.duration > 0 && zoom.scale > 1)
+    .sort((a, b) => b.time - a.time)
+    .reduce(
+      (expression, zoom) =>
+        `if(between(t\\,${ffExprNumber(zoom.time, 0)}\\,${ffExprNumber(zoom.time + zoom.duration, zoom.time)})\\,${valueForZoom(
+          zoom
+        )}\\,${expression})`,
+      fallback
+    );
+
+export const buildZoomCropFilter = (project: Project) => {
+  const activeZooms = project.zoomKeyframes.filter((zoom) => !zoom.disabled && zoom.duration > 0 && zoom.scale > 1);
+  if (activeZooms.length === 0) return null;
+
+  const scale = nestedZoomExpression(project, "1", (zoom) => ffExprNumber(Math.max(1, Math.min(3, zoom.scale)), 1));
+  const centerX = nestedZoomExpression(project, "0.5", (zoom) => ffExprNumber(Math.max(0, Math.min(100, zoom.x)) / 100, 0.5));
+  const centerY = nestedZoomExpression(project, "0.5", (zoom) => ffExprNumber(Math.max(0, Math.min(100, zoom.y)) / 100, 0.5));
+  const cropWidth = `iw/(${scale})`;
+  const cropHeight = `ih/(${scale})`;
+  const cropX = `min(max(iw*(${centerX})-(${cropWidth})/2\\,0)\\,iw-(${cropWidth}))`;
+  const cropY = `min(max(ih*(${centerY})-(${cropHeight})/2\\,0)\\,ih-(${cropHeight}))`;
+
+  return `crop=w='${cropWidth}':h='${cropHeight}':x='${cropX}':y='${cropY}'`;
+};
+
 export const writeSubtitleFile = (project: Project, renderDir: string) => {
   if (project.captions.length === 0) return null;
   const subtitlePath = path.join(renderDir, "captions.ass");
@@ -94,11 +127,17 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   if (subtitlePath) postVideoFilters.push(`subtitles='${subtitlePath.replace(/'/g, "'\\''")}'`);
 
   const filterParts: string[] = [];
+  const zoomCropFilter = buildZoomCropFilter(project);
 
   segments.forEach((segment, index) => {
     const speed = Math.max(0.25, Math.min(4, segment.speed || 1));
     const end = Math.max(segment.start + 0.1, segment.end || project.media.duration || segment.start + 0.1);
-    filterParts.push(`[0:v]trim=start=${segment.start}:end=${end},setpts=(PTS-STARTPTS)/${speed.toFixed(3)}[v${index}]`);
+    const sourceVideoFilters = [
+      ...(zoomCropFilter ? [zoomCropFilter] : []),
+      `trim=start=${segment.start}:end=${end}`,
+      `setpts=(PTS-STARTPTS)/${speed.toFixed(3)}`
+    ];
+    filterParts.push(`[0:v]${sourceVideoFilters.join(",")}[v${index}]`);
 
     if (project.media.hasAudio) {
       filterParts.push(
