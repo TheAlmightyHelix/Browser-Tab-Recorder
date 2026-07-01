@@ -18,7 +18,6 @@ export const Timeline = () => {
     setPlaying,
     addSegment,
     addZoom,
-    updateSegment,
     updateZoom,
     deleteSegment,
     deleteZoom,
@@ -255,48 +254,6 @@ export const Timeline = () => {
           {currentTime.toFixed(2)}s
         </span>
       </div>
-
-      {selectedSegmentId && (
-        <div className="mt-3 flex items-end gap-3">
-          {project.segments
-            .filter((segment) => segment.id === selectedSegmentId)
-            .map((segment) => (
-              <div key={segment.id} className="grid grid-cols-[120px_90px_90px_90px] items-end gap-2">
-                <p className="pb-2 text-xs font-medium text-mist">Selected segment</p>
-                <label className="grid gap-1 text-[10px] uppercase tracking-[0.08em] text-mist/45">
-                  Start
-                  <input
-                    className="h-8 rounded-md border border-line bg-ink px-2 text-xs text-mist"
-                    type="number"
-                    step={0.1}
-                    value={segment.start}
-                    onChange={(event) => updateSegment(segment.id, { start: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="grid gap-1 text-[10px] uppercase tracking-[0.08em] text-mist/45">
-                  End
-                  <input
-                    className="h-8 rounded-md border border-line bg-ink px-2 text-xs text-mist"
-                    type="number"
-                    step={0.1}
-                    value={segment.end}
-                    onChange={(event) => updateSegment(segment.id, { end: Number(event.target.value) })}
-                  />
-                </label>
-                <label className="grid gap-1 text-[10px] uppercase tracking-[0.08em] text-mist/45">
-                  Speed
-                  <input
-                    className="h-8 rounded-md border border-line bg-ink px-2 text-xs text-mist"
-                    type="number"
-                    step={0.25}
-                    value={segment.speed}
-                    onChange={(event) => updateSegment(segment.id, { speed: Number(event.target.value) })}
-                  />
-                </label>
-              </div>
-            ))}
-        </div>
-      )}
     </section>
   );
 };

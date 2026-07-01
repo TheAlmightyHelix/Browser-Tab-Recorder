@@ -1,4 +1,4 @@
-import { ChevronDown, Download, Save, Trash2 } from "lucide-react";
+import { ChevronDown, Download, Save, Scissors, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 import { Field, Input, Select } from "./Field";
@@ -11,7 +11,7 @@ interface RenderJob {
   error?: string;
 }
 
-type SectionId = "project" | "frame" | "webcam" | "zoom" | "captions" | "export";
+type SectionId = "project" | "frame" | "webcam" | "clip" | "zoom" | "captions" | "export";
 type OpenSections = Record<SectionId, boolean>;
 
 const compactGrid = "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3";
@@ -24,6 +24,7 @@ const contextSections = (section: SectionId): OpenSections => ({
   project: section === "project",
   frame: section === "frame",
   webcam: section === "webcam",
+  clip: section === "clip",
   zoom: section === "zoom",
   captions: section === "captions",
   export: section === "export"
@@ -68,11 +69,16 @@ export const InspectorPanel = () => {
   const {
     project,
     mediaBlob,
+    currentTime,
+    selectedSegmentId,
     selectedZoomId,
     selectedCaptionId,
     setProjectName,
     updateStyle,
     updateExportSettings,
+    updateSegment,
+    deleteSegment,
+    splitSegment,
     updateZoom,
     deleteZoom,
     updateCaption,
@@ -85,14 +91,20 @@ export const InspectorPanel = () => {
     project: true,
     frame: true,
     webcam: false,
+    clip: false,
     zoom: false,
     captions: false,
     export: false
   }));
+  const selectedSegment = project.segments.find((segment) => segment.id === selectedSegmentId);
   const selectedZoom = project.zoomKeyframes.find((zoom) => zoom.id === selectedZoomId);
   const selectedCaption = project.captions.find((caption) => caption.id === selectedCaptionId);
 
   useEffect(() => {
+    if (selectedSegmentId) {
+      setOpenSections(contextSections("clip"));
+      return;
+    }
     if (selectedZoomId) {
       setOpenSections(contextSections("zoom"));
       return;
@@ -105,11 +117,12 @@ export const InspectorPanel = () => {
       project: true,
       frame: true,
       webcam: project.style.webcam.enabled,
+      clip: false,
       zoom: false,
       captions: false,
       export: Boolean(mediaBlob)
     });
-  }, [mediaBlob, project.style.webcam.enabled, selectedCaptionId, selectedZoomId]);
+  }, [mediaBlob, project.style.webcam.enabled, selectedCaptionId, selectedSegmentId, selectedZoomId]);
 
   const toggleSection = (id: SectionId) => {
     setOpenSections((current) => ({ ...current, [id]: !current[id] }));
@@ -238,6 +251,70 @@ export const InspectorPanel = () => {
             />
           </Field>
         </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        id="clip"
+        title="Video Clip"
+        summary={
+          selectedSegment
+            ? `${formatNumber(selectedSegment.start)}-${formatNumber(selectedSegment.end)}s, ${formatNumber(selectedSegment.speed, 2)}x`
+            : "No clip selected"
+        }
+        open={openSections.clip}
+        onToggle={toggleSection}
+        actions={
+          <div className="flex items-center gap-2">
+            <IconButton
+              label="Split clip at playhead"
+              disabled={!selectedSegment}
+              onClick={() => selectedSegment && splitSegment(selectedSegment.id, currentTime)}
+            >
+              <Scissors size={15} />
+            </IconButton>
+            <IconButton
+              label="Delete clip"
+              disabled={!selectedSegment}
+              onClick={() => selectedSegment && deleteSegment(selectedSegment.id)}
+            >
+              <Trash2 size={15} />
+            </IconButton>
+          </div>
+        }
+      >
+        {selectedSegment ? (
+          <>
+            <div className={compactGrid}>
+              <Field label="Start">
+                <Input
+                  type="number"
+                  step={0.1}
+                  value={formatNumber(selectedSegment.start)}
+                  onChange={(event) => updateSegment(selectedSegment.id, { start: Number(event.target.value) })}
+                />
+              </Field>
+              <Field label="End">
+                <Input
+                  type="number"
+                  step={0.1}
+                  value={formatNumber(selectedSegment.end)}
+                  onChange={(event) => updateSegment(selectedSegment.id, { end: Number(event.target.value) })}
+                />
+              </Field>
+              <Field label="Speed">
+                <Input
+                  type="number"
+                  step={0.25}
+                  value={formatNumber(selectedSegment.speed, 2)}
+                  onChange={(event) => updateSegment(selectedSegment.id, { speed: Number(event.target.value) })}
+                />
+              </Field>
+            </div>
+            <p className="text-xs text-mist/45">Clip edits are clamped to avoid overlap. Use split at the playhead to cut the selected clip.</p>
+          </>
+        ) : (
+          <p className="text-xs text-mist/45">Select a clip in the Video row to edit timing and playback speed.</p>
+        )}
       </CollapsibleSection>
 
       <CollapsibleSection

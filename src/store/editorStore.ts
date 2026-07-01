@@ -128,11 +128,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setCurrentTime: (currentTime) => set({ currentTime }),
   setPlaying: (isPlaying) => set({ isPlaying }),
   setMediaDuration: (duration) => set(({ project }) => ({ project: setMediaDuration(project, duration) })),
-  addSegment: (start, end) => set(({ project }) => ({ project: addSegment(project, start, end) })),
+  addSegment: (start, end) =>
+    set(({ project }) => {
+      const next = addSegment(project, start, end);
+      const newSegment = next.segments.find((segment) => !project.segments.some((existing) => existing.id === segment.id));
+      return {
+        project: next,
+        selectedSegmentId: newSegment?.id ?? null,
+        selectedZoomId: null,
+        selectedCaptionId: null
+      };
+    }),
   updateSegment: (id, patch) => set(({ project }) => ({ project: updateSegment(project, id, patch) })),
-  deleteSegment: (id) => set(({ project }) => ({ project: deleteSegment(project, id) })),
+  deleteSegment: (id) =>
+    set(({ project, selectedSegmentId }) => ({
+      project: deleteSegment(project, id),
+      selectedSegmentId: selectedSegmentId === id ? null : selectedSegmentId
+    })),
   splitSegment: (id, time) => set(({ project }) => ({ project: splitSegment(project, id, time) })),
-  selectSegment: (selectedSegmentId) => set({ selectedSegmentId }),
+  selectSegment: (selectedSegmentId) => set({ selectedSegmentId, selectedZoomId: null, selectedCaptionId: null }),
   addZoom: (time) =>
     set(({ project }) => {
       const next = addZoomKeyframe(project, time);
@@ -141,7 +155,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   updateZoom: (id, patch) => set(({ project }) => ({ project: updateZoomKeyframe(project, id, patch) })),
   deleteZoom: (id) => set(({ project }) => ({ project: deleteZoomKeyframe(project, id), selectedZoomId: null })),
-  selectZoom: (selectedZoomId) => set({ selectedZoomId }),
+  selectZoom: (selectedZoomId) => set({ selectedZoomId, selectedSegmentId: null, selectedCaptionId: null }),
   addCaption: (time) =>
     set(({ project }) => {
       const next = addCaption(project, time);
@@ -149,7 +163,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   updateCaption: (id, patch) => set(({ project }) => ({ project: updateCaption(project, id, patch) })),
   deleteCaption: (id) => set(({ project }) => ({ project: deleteCaption(project, id), selectedCaptionId: null })),
-  selectCaption: (selectedCaptionId) => set({ selectedCaptionId }),
+  selectCaption: (selectedCaptionId) => set({ selectedCaptionId, selectedSegmentId: null, selectedZoomId: null }),
   updateStyle: (patch) => set(({ project }) => ({ project: updateStyle(project, patch) })),
   updateExportSettings: (patch) => set(({ project }) => ({ project: updateExportSettings(project, patch) })),
   save: async () => {
