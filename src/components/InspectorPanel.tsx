@@ -160,9 +160,15 @@ export const InspectorPanel = () => {
         open={openSections.project}
         onToggle={toggleSection}
         actions={
-          <IconButton label="Save project" onClick={() => void save()}>
+          <button
+            className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-line bg-rail px-3 text-xs font-medium text-mist transition hover:border-mist/35"
+            type="button"
+            onClick={() => void save()}
+            title="Save project metadata locally in this browser."
+          >
             <Save size={15} />
-          </IconButton>
+            Save project
+          </button>
         }
       >
         <Field label="Name">

@@ -27,6 +27,7 @@ interface EditorState {
   currentTime: number;
   isPlaying: boolean;
   recordingSavedAt: number | null;
+  projectSavedAt: number | null;
   selectedSegmentId: string | null;
   selectedZoomId: string | null;
   selectedCaptionId: string | null;
@@ -67,6 +68,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   currentTime: 0,
   isPlaying: false,
   recordingSavedAt: null,
+  projectSavedAt: null,
   selectedSegmentId: null,
   selectedZoomId: null,
   selectedCaptionId: null,
@@ -178,5 +180,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   updateExportSettings: (patch) => set(({ project }) => ({ project: updateExportSettings(project, patch) })),
   save: async () => {
     await saveProject(get().project);
+    set({ projectSavedAt: Date.now() });
   }
 }));
