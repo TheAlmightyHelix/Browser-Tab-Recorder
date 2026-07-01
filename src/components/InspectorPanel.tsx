@@ -6,7 +6,7 @@ import { IconButton } from "./IconButton";
 
 interface RenderJob {
   jobId: string;
-  status: "queued" | "rendering" | "complete" | "failed";
+  status: "preparing" | "queued" | "rendering" | "complete" | "failed";
   progress: number;
   error?: string;
 }
@@ -129,8 +129,12 @@ export const InspectorPanel = () => {
   };
 
   const startRender = async () => {
-    if (!mediaBlob) return;
+    if (!mediaBlob) {
+      setExportError("Record or load media before rendering an export.");
+      return;
+    }
     setExportError(null);
+    setJob({ jobId: "pending", status: "preparing", progress: 0 });
     const formData = new FormData();
     formData.append("media", mediaBlob, project.media.fileName ?? "recording.webm");
     formData.append("project", JSON.stringify(project));
@@ -141,13 +145,31 @@ export const InspectorPanel = () => {
       const data = (await response.json()) as RenderJob;
       setJob(data);
       const poll = window.setInterval(async () => {
-        const statusResponse = await fetch(`/api/render/${data.jobId}`);
-        const status = (await statusResponse.json()) as RenderJob;
-        setJob(status);
-        if (status.status === "complete" || status.status === "failed") window.clearInterval(poll);
+        try {
+          const statusResponse = await fetch(`/api/render/${data.jobId}`);
+          if (!statusResponse.ok) throw new Error(await statusResponse.text());
+          const status = (await statusResponse.json()) as RenderJob;
+          setJob(status);
+          if (status.status === "complete" || status.status === "failed") window.clearInterval(poll);
+        } catch (error) {
+          window.clearInterval(poll);
+          setJob({
+            jobId: data.jobId,
+            status: "failed",
+            progress: 0,
+            error: error instanceof Error ? error.message : "Unable to check render status."
+          });
+        }
       }, 1000);
     } catch (error) {
-      setExportError(error instanceof Error ? error.message : "Export failed.");
+      const message =
+        error instanceof TypeError
+          ? "Render server is not reachable. Start the app with `npm run dev` so the local API server is running."
+          : error instanceof Error
+            ? error.message
+            : "Export failed.";
+      setJob({ jobId: "failed", status: "failed", progress: 0, error: message });
+      setExportError(message);
     }
   };
 
@@ -487,12 +509,17 @@ export const InspectorPanel = () => {
         </div>
         <button
           className="flex h-10 items-center justify-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-45"
-          disabled={!mediaBlob || job?.status === "queued" || job?.status === "rendering"}
+          disabled={!mediaBlob || job?.status === "preparing" || job?.status === "queued" || job?.status === "rendering"}
           onClick={() => void startRender()}
         >
           <Download size={16} />
-          Render export
+          {job?.status === "preparing"
+            ? "Preparing render"
+            : job?.status === "queued" || job?.status === "rendering"
+              ? "Rendering"
+              : "Render export"}
         </button>
+        {!mediaBlob && <p className="text-xs text-mist/45">Record or load media before rendering an export.</p>}
         {job && (
           <div className="rounded-md border border-line bg-ink p-3 text-xs text-mist/65">
             <div className="mb-2 flex justify-between">
