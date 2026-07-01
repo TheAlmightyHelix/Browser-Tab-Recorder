@@ -1,10 +1,11 @@
 import { Pause, Play, Scissors, Trash2 } from "lucide-react";
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { useEditorStore } from "../store/editorStore";
-import { ZoomKeyframe } from "../types/project";
+import { CaptionCue, Segment, ZoomKeyframe } from "../types/project";
 import { IconButton } from "./IconButton";
 
 const pct = (value: number, duration: number) => `${duration ? (value / duration) * 100 : 0}%`;
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 export const Timeline = () => {
   const {
@@ -18,9 +19,12 @@ export const Timeline = () => {
     setPlaying,
     addSegment,
     addZoom,
+    updateSegment,
     updateZoom,
+    updateCaption,
     deleteSegment,
     deleteZoom,
+    deleteCaption,
     splitSegment,
     selectSegment,
     selectZoom,
@@ -70,24 +74,79 @@ export const Timeline = () => {
     addZoom(time);
   };
 
-  const resizeZoom =
-    (zoom: ZoomKeyframe, edge: "start" | "end") => (event: ReactPointerEvent<HTMLSpanElement>) => {
+  const beginRangeMove = ({
+    start,
+    end,
+    minDuration,
+    select,
+    update
+  }: {
+    start: number;
+    end: number;
+    minDuration: number;
+    select: () => void;
+    update: (nextStart: number, nextEnd: number) => void;
+  }) => (event: ReactPointerEvent<HTMLElement>) => {
+    if (!duration) return;
+    event.preventDefault();
+    event.stopPropagation();
+    select();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const startPointerTime = timeFromClientX(event.clientX);
+    const rangeDuration = Math.max(minDuration, end - start);
+
+    const updateFromPointer = (clientX: number) => {
+      const delta = timeFromClientX(clientX) - startPointerTime;
+      const nextStart = clamp(start + delta, 0, Math.max(0, duration - rangeDuration));
+      const nextEnd = nextStart + rangeDuration;
+      update(nextStart, nextEnd);
+      setCurrentTime(nextStart);
+    };
+
+    const handleMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
+    const handleUp = () => {
+      target.removeEventListener("pointermove", handleMove);
+      target.removeEventListener("pointerup", handleUp);
+      target.removeEventListener("pointercancel", handleUp);
+    };
+
+    target.addEventListener("pointermove", handleMove);
+    target.addEventListener("pointerup", handleUp);
+    target.addEventListener("pointercancel", handleUp);
+  };
+
+  const beginRangeResize = ({
+    start,
+    end,
+    edge,
+    minDuration,
+    select,
+    update
+  }: {
+    start: number;
+    end: number;
+    edge: "start" | "end";
+    minDuration: number;
+    select: () => void;
+    update: (nextStart: number, nextEnd: number) => void;
+  }) => (event: ReactPointerEvent<HTMLSpanElement>) => {
       event.preventDefault();
       event.stopPropagation();
+      select();
       const target = event.currentTarget;
       target.setPointerCapture(event.pointerId);
 
       const updateFromPointer = (clientX: number) => {
         const pointerTime = timeFromClientX(clientX);
-        const zoomEnd = zoom.time + zoom.duration;
         if (edge === "start") {
-          const nextStart = Math.min(pointerTime, zoomEnd - 0.5);
-          updateZoom(zoom.id, { time: nextStart, duration: zoomEnd - nextStart });
+          const nextStart = clamp(pointerTime, 0, end - minDuration);
+          update(nextStart, end);
           setCurrentTime(nextStart);
           return;
         }
-        const nextEnd = Math.max(pointerTime, zoom.time + 0.5);
-        updateZoom(zoom.id, { duration: nextEnd - zoom.time });
+        const nextEnd = clamp(pointerTime, start + minDuration, duration);
+        update(start, nextEnd);
         setCurrentTime(nextEnd);
       };
 
@@ -102,6 +161,63 @@ export const Timeline = () => {
       target.addEventListener("pointerup", handleUp);
       target.addEventListener("pointercancel", handleUp);
     };
+
+  const moveSegment = (segment: Segment) =>
+    beginRangeMove({
+      start: segment.start,
+      end: segment.end,
+      minDuration: 0.1,
+      select: () => selectSegment(segment.id),
+      update: (start, end) => updateSegment(segment.id, { start, end })
+    });
+
+  const resizeSegment = (segment: Segment, edge: "start" | "end") =>
+    beginRangeResize({
+      start: segment.start,
+      end: segment.end,
+      edge,
+      minDuration: 0.1,
+      select: () => selectSegment(segment.id),
+      update: (start, end) => updateSegment(segment.id, { start, end })
+    });
+
+  const moveZoom = (zoom: ZoomKeyframe) =>
+    beginRangeMove({
+      start: zoom.time,
+      end: zoom.time + zoom.duration,
+      minDuration: 0.5,
+      select: () => selectZoom(zoom.id),
+      update: (start, end) => updateZoom(zoom.id, { time: start, duration: end - start })
+    });
+
+  const resizeZoom = (zoom: ZoomKeyframe, edge: "start" | "end") =>
+    beginRangeResize({
+      start: zoom.time,
+      end: zoom.time + zoom.duration,
+      edge,
+      minDuration: 0.5,
+      select: () => selectZoom(zoom.id),
+      update: (start, end) => updateZoom(zoom.id, { time: start, duration: end - start })
+    });
+
+  const moveCaption = (caption: CaptionCue) =>
+    beginRangeMove({
+      start: caption.start,
+      end: caption.end,
+      minDuration: 0.1,
+      select: () => selectCaption(caption.id),
+      update: (start, end) => updateCaption(caption.id, { start, end })
+    });
+
+  const resizeCaption = (caption: CaptionCue, edge: "start" | "end") =>
+    beginRangeResize({
+      start: caption.start,
+      end: caption.end,
+      edge,
+      minDuration: 0.1,
+      select: () => selectCaption(caption.id),
+      update: (start, end) => updateCaption(caption.id, { start, end })
+    });
 
   return (
     <section className="h-80 border-t border-line bg-panel p-4">
@@ -140,6 +256,13 @@ export const Timeline = () => {
           >
             <Trash2 size={15} />
           </IconButton>
+          <IconButton
+            label="Delete selected caption"
+            disabled={!selectedCaptionId}
+            onClick={() => selectedCaptionId && deleteCaption(selectedCaptionId)}
+          >
+            <Trash2 size={15} />
+          </IconButton>
         </div>
       </div>
 
@@ -147,7 +270,7 @@ export const Timeline = () => {
         <div className="grid gap-2 text-[11px] font-medium uppercase tracking-[0.08em] text-mist/45">
           <span className="grid h-8 content-center">Video</span>
           <span className="grid h-8 content-center">Zooms</span>
-          <span className="grid h-4 content-center">Captions</span>
+          <span className="grid h-8 content-center">Captions</span>
         </div>
         <div
           ref={timelineRef}
@@ -165,17 +288,36 @@ export const Timeline = () => {
             {project.segments.map((segment) => (
               <button
                 key={segment.id}
-                className={`absolute top-1 h-6 rounded px-2 text-left text-[11px] text-white transition ${
+                className={`absolute top-1 h-6 rounded px-2 text-left text-[11px] text-white shadow-sm transition ${
                   selectedSegmentId === segment.id ? "bg-accent" : "bg-mint/70 hover:bg-mint"
                 }`}
                 style={{
                   left: pct(segment.start, duration),
                   width: pct(segment.end - segment.start, duration)
                 }}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => selectSegment(segment.id)}
+                onPointerDown={moveSegment(segment)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  selectSegment(segment.id);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  deleteSegment(segment.id);
+                }}
+                title={`Clip ${segment.start.toFixed(1)}-${segment.end.toFixed(1)}s. Drag to move, drag edges to trim, right-click to delete.`}
               >
                 {segment.speed}x
+                <span
+                  className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l bg-white/25"
+                  aria-label="Trim clip start"
+                  onPointerDown={resizeSegment(segment, "start")}
+                />
+                <span
+                  className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r bg-white/25"
+                  aria-label="Trim clip end"
+                  onPointerDown={resizeSegment(segment, "end")}
+                />
               </button>
             ))}
           </div>
@@ -195,7 +337,7 @@ export const Timeline = () => {
                   left: pct(zoom.time, duration),
                   width: pct(zoom.duration, duration)
                 }}
-                onPointerDown={(event) => event.stopPropagation()}
+                onPointerDown={moveZoom(zoom)}
                 onClick={(event) => {
                   event.stopPropagation();
                   selectZoom(zoom.id);
@@ -222,19 +364,41 @@ export const Timeline = () => {
               </button>
             ))}
           </div>
-          <div className="relative h-4 rounded bg-rail/70" title="Caption ranges">
+          <div className="relative h-8 rounded bg-rail/70" title="Caption ranges">
             {project.captions.map((caption) => (
               <button
                 key={caption.id}
-                className={`absolute top-0 h-4 rounded-sm ${selectedCaptionId === caption.id ? "bg-accent" : "bg-white/70"}`}
+                className={`absolute top-1 h-6 min-w-8 rounded px-2 text-left text-[10px] font-semibold leading-6 shadow-sm transition ${
+                  selectedCaptionId === caption.id ? "bg-accent text-white ring-1 ring-white/70" : "bg-white/70 text-ink hover:bg-white"
+                }`}
                 style={{
                   left: pct(caption.start, duration),
                   width: pct(caption.end - caption.start, duration)
                 }}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => selectCaption(caption.id)}
-                title={caption.text}
-              />
+                onPointerDown={moveCaption(caption)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  selectCaption(caption.id);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  deleteCaption(caption.id);
+                }}
+                title={`${caption.text}. Drag to move, drag edges to resize, right-click to delete.`}
+              >
+                Caption
+                <span
+                  className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l bg-black/20"
+                  aria-label="Resize caption start"
+                  onPointerDown={resizeCaption(caption, "start")}
+                />
+                <span
+                  className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r bg-black/20"
+                  aria-label="Resize caption end"
+                  onPointerDown={resizeCaption(caption, "end")}
+                />
+              </button>
             ))}
           </div>
         </div>
