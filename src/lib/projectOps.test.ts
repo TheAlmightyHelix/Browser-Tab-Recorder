@@ -10,7 +10,8 @@ import {
   splitSegment,
   updateExportSettings,
   updateSegment,
-  updateStyle
+  updateStyle,
+  updateZoomKeyframe
 } from "./projectOps";
 
 describe("projectOps", () => {
@@ -50,10 +51,26 @@ describe("projectOps", () => {
     project = updateExportSettings(project, { fps: 60, quality: "high" });
 
     expect(project.zoomKeyframes[0].scale).toBe(1.8);
+    expect(project.zoomKeyframes[0].duration).toBe(2.5);
     expect(project.captions[0].text).toBe("New caption");
     expect(project.style.aspectRatio).toBe("9:16");
     expect(project.style.webcam.enabled).toBe(true);
     expect(project.exportSettings).toMatchObject({ fps: 60, quality: "high" });
+  });
+
+  it("clamps zoom ranges and keeps valid focus coordinates", () => {
+    const project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 10 } };
+    const withZoom = addZoomKeyframe(project, 9);
+    const zoom = withZoom.zoomKeyframes[0];
+    const updated = updateZoomKeyframe(withZoom, zoom.id, { duration: 20, x: 0, y: 100, scale: 9 });
+
+    expect(updated.zoomKeyframes[0]).toMatchObject({
+      time: 9,
+      duration: 1,
+      x: 0,
+      y: 100,
+      scale: 3
+    });
   });
 
   it("clears recording-specific project data", () => {

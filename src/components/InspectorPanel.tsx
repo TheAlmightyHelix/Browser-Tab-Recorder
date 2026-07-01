@@ -149,9 +149,26 @@ export const InspectorPanel = () => {
           </IconButton>
         </div>
         {selectedZoom ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3">
+            <label className="flex items-center justify-between rounded-md border border-line bg-rail px-3 py-2 text-sm text-mist/80">
+              Enabled
+              <input
+                type="checkbox"
+                checked={!selectedZoom.disabled}
+                onChange={(event) => updateZoom(selectedZoom.id, { disabled: !event.target.checked })}
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
             <Field label="Time">
               <Input type="number" step={0.1} value={selectedZoom.time} onChange={(event) => updateZoom(selectedZoom.id, { time: Number(event.target.value) })} />
+            </Field>
+            <Field label="Duration">
+              <Input
+                type="number"
+                step={0.1}
+                value={selectedZoom.duration}
+                onChange={(event) => updateZoom(selectedZoom.id, { duration: Number(event.target.value) })}
+              />
             </Field>
             <Field label="Scale">
               <Input type="number" step={0.1} value={selectedZoom.scale} onChange={(event) => updateZoom(selectedZoom.id, { scale: Number(event.target.value) })} />
@@ -162,9 +179,11 @@ export const InspectorPanel = () => {
             <Field label="Focus Y">
               <Input type="number" value={selectedZoom.y} onChange={(event) => updateZoom(selectedZoom.id, { y: Number(event.target.value) })} />
             </Field>
+            </div>
+            <p className="text-xs text-mist/45">Click in the preview to set the manual zoom target. Drag the zoom block edges in the timeline to change duration.</p>
           </div>
         ) : (
-          <p className="text-xs text-mist/45">Select a zoom marker in the timeline or add one from the preview toolbar.</p>
+          <p className="text-xs text-mist/45">Click the Zooms row in the timeline to add a zoom block, then select it to edit scale and target.</p>
         )}
       </section>
 

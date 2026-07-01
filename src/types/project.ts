@@ -24,10 +24,12 @@ export interface Segment {
 export interface ZoomKeyframe {
   id: string;
   time: number;
+  duration: number;
   x: number;
   y: number;
   scale: number;
   easing: "linear" | "ease";
+  disabled?: boolean;
 }
 
 export interface CaptionCue {

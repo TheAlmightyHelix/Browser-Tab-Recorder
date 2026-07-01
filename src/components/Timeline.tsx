@@ -1,5 +1,7 @@
 import { Pause, Play, Scissors, Trash2 } from "lucide-react";
+import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { useEditorStore } from "../store/editorStore";
+import { ZoomKeyframe } from "../types/project";
 import { IconButton } from "./IconButton";
 
 const pct = (value: number, duration: number) => `${duration ? (value / duration) * 100 : 0}%`;
@@ -15,17 +17,68 @@ export const Timeline = () => {
     setCurrentTime,
     setPlaying,
     addSegment,
+    addZoom,
     updateSegment,
+    updateZoom,
     deleteSegment,
+    deleteZoom,
     splitSegment,
     selectSegment,
     selectZoom,
     selectCaption
   } = useEditorStore();
   const duration = project.media.duration;
+  const zoomTrackRef = useRef<HTMLDivElement | null>(null);
+
+  const timeFromClientX = (clientX: number) => {
+    const rect = zoomTrackRef.current?.getBoundingClientRect();
+    if (!rect || !duration) return 0;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return ratio * duration;
+  };
+
+  const addZoomFromTrack = (clientX: number) => {
+    if (!duration) return;
+    const time = timeFromClientX(clientX);
+    setCurrentTime(time);
+    addZoom(time);
+  };
+
+  const resizeZoom =
+    (zoom: ZoomKeyframe, edge: "start" | "end") => (event: ReactPointerEvent<HTMLSpanElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = event.currentTarget;
+      target.setPointerCapture(event.pointerId);
+
+      const updateFromPointer = (clientX: number) => {
+        const pointerTime = timeFromClientX(clientX);
+        const zoomEnd = zoom.time + zoom.duration;
+        if (edge === "start") {
+          const nextStart = Math.min(pointerTime, zoomEnd - 0.5);
+          updateZoom(zoom.id, { time: nextStart, duration: zoomEnd - nextStart });
+          setCurrentTime(nextStart);
+          return;
+        }
+        const nextEnd = Math.max(pointerTime, zoom.time + 0.5);
+        updateZoom(zoom.id, { duration: nextEnd - zoom.time });
+        setCurrentTime(nextEnd);
+      };
+
+      const handleMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
+      const handleUp = () => {
+        target.removeEventListener("pointermove", handleMove);
+        target.removeEventListener("pointerup", handleUp);
+        target.removeEventListener("pointercancel", handleUp);
+      };
+
+      target.addEventListener("pointermove", handleMove);
+      target.addEventListener("pointerup", handleUp);
+      target.addEventListener("pointercancel", handleUp);
+    };
 
   return (
-    <section className="h-72 border-t border-line bg-panel p-4">
+    <section className="h-80 border-t border-line bg-panel p-4">
       <div className="mb-3 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-mist">Timeline</h2>
@@ -56,10 +109,10 @@ export const Timeline = () => {
         </div>
       </div>
 
-      <div className="relative grid h-28 grid-cols-[88px_1fr] gap-3 rounded-md border border-line bg-ink p-3">
+      <div className="relative grid h-36 grid-cols-[88px_1fr] gap-3 rounded-md border border-line bg-ink p-3">
         <div className="grid gap-2 text-[11px] font-medium uppercase tracking-[0.08em] text-mist/45">
           <span className="grid h-8 content-center">Video</span>
-          <span className="grid h-4 content-center">Zooms</span>
+          <span className="grid h-8 content-center">Zooms</span>
           <span className="grid h-4 content-center">Captions</span>
         </div>
         <div className="relative grid gap-2">
@@ -85,18 +138,46 @@ export const Timeline = () => {
               </button>
             ))}
           </div>
-          <div className="relative h-4 rounded bg-rail/70" title="Zoom starts here">
+          <div
+            ref={zoomTrackRef}
+            className="relative h-8 rounded bg-rail/70"
+            title="Click to add a zoom. Drag block edges to adjust duration. Right-click a zoom to remove it."
+            onClick={(event) => addZoomFromTrack(event.clientX)}
+          >
             {project.zoomKeyframes.map((zoom) => (
               <button
                 key={zoom.id}
-                className={`absolute top-0 h-4 rounded-sm px-1 text-[10px] font-semibold leading-4 ${
-                  selectedZoomId === zoom.id ? "bg-accent text-white" : "bg-yellow-300 text-ink"
-                }`}
-                style={{ left: pct(zoom.time, duration) }}
-                onClick={() => selectZoom(zoom.id)}
-                title={`Zoom starts here at ${zoom.scale}x`}
+                className={`absolute top-1 h-6 min-w-8 rounded px-2 text-left text-[10px] font-semibold leading-6 text-white shadow-sm transition ${
+                  selectedZoomId === zoom.id ? "bg-purple-500 ring-1 ring-white/70" : "bg-purple-500/75 hover:bg-purple-500"
+                } ${zoom.disabled ? "opacity-35" : ""}
+                `}
+                style={{
+                  left: pct(zoom.time, duration),
+                  width: pct(zoom.duration, duration)
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  selectZoom(zoom.id);
+                  setCurrentTime(zoom.time);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  deleteZoom(zoom.id);
+                }}
+                title={`${zoom.disabled ? "Disabled" : "Zoom"} ${zoom.scale}x for ${zoom.duration.toFixed(1)}s. Right-click to remove.`}
               >
-                Zoom
+                {zoom.scale}x
+                <span
+                  className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l bg-white/25"
+                  aria-label="Resize zoom start"
+                  onPointerDown={resizeZoom(zoom, "start")}
+                />
+                <span
+                  className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r bg-white/25"
+                  aria-label="Resize zoom end"
+                  onPointerDown={resizeZoom(zoom, "end")}
+                />
               </button>
             ))}
           </div>

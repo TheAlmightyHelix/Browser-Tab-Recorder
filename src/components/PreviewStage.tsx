@@ -29,7 +29,7 @@ export const PreviewStage = () => {
   const activeZoom = useMemo(
     () =>
       [...project.zoomKeyframes]
-        .filter((zoom) => zoom.time <= currentTime)
+        .filter((zoom) => !zoom.disabled && zoom.time <= currentTime && currentTime <= zoom.time + zoom.duration)
         .sort((a, b) => b.time - a.time)[0],
     [currentTime, project.zoomKeyframes]
   );

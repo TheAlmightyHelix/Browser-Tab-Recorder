@@ -2,6 +2,10 @@ import { CaptionCue, ExportSettings, Project, ProjectStylePatch, Segment, ZoomKe
 import { createId } from "./defaultProject";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const finiteOr = (value: unknown, fallback: number) => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+};
 
 export const touch = (project: Project): Project => ({
   ...project,
@@ -19,6 +23,20 @@ export const normalizeSegment = (segment: Segment, duration: number): Segment =>
   };
 };
 
+export const normalizeZoomKeyframe = (zoom: ZoomKeyframe, duration: number): ZoomKeyframe => {
+  const time = clamp(finiteOr(zoom.time, 0), 0, duration);
+  const fallbackDuration = Math.min(2.5, Math.max(0.5, duration - time || 2.5));
+  const maxDuration = Math.max(0.5, duration - time || fallbackDuration);
+  return {
+    ...zoom,
+    time,
+    duration: clamp(finiteOr(zoom.duration, fallbackDuration), 0.5, maxDuration),
+    x: clamp(finiteOr(zoom.x, 50), 0, 100),
+    y: clamp(finiteOr(zoom.y, 50), 0, 100),
+    scale: clamp(finiteOr(zoom.scale, 1.8), 1, 3)
+  };
+};
+
 export const setMediaDuration = (project: Project, duration: number): Project => {
   const normalizedDuration = Number.isFinite(duration) ? Math.max(0, duration) : project.media.duration;
   return touch({
@@ -28,8 +46,9 @@ export const setMediaDuration = (project: Project, duration: number): Project =>
       project.segments.length > 0
         ? project.segments.map((segment) => normalizeSegment(segment, normalizedDuration))
         : normalizedDuration > 0
-          ? [{ id: createId("segment"), start: 0, end: normalizedDuration, speed: 1 }]
-          : []
+        ? [{ id: createId("segment"), start: 0, end: normalizedDuration, speed: 1 }]
+        : [],
+    zoomKeyframes: project.zoomKeyframes.map((zoom) => normalizeZoomKeyframe(zoom, normalizedDuration))
   });
 };
 
@@ -85,6 +104,7 @@ export const addZoomKeyframe = (project: Project, time: number): Project =>
       {
         id: createId("zoom"),
         time: clamp(time, 0, project.media.duration || time),
+        duration: Math.min(2.5, Math.max(0.5, (project.media.duration || time + 2.5) - time)),
         x: 50,
         y: 50,
         scale: 1.8,
@@ -99,14 +119,7 @@ export const updateZoomKeyframe = (project: Project, id: string, patch: Partial<
     zoomKeyframes: project.zoomKeyframes
       .map((zoom) =>
         zoom.id === id
-          ? {
-              ...zoom,
-              ...patch,
-              time: clamp(patch.time ?? zoom.time, 0, project.media.duration || patch.time || zoom.time),
-              x: clamp(patch.x ?? zoom.x, 0, 100),
-              y: clamp(patch.y ?? zoom.y, 0, 100),
-              scale: clamp(patch.scale ?? zoom.scale, 1, 3)
-            }
+          ? normalizeZoomKeyframe({ ...zoom, ...patch }, project.media.duration)
           : zoom
       )
       .sort((a, b) => a.time - b.time)

@@ -73,7 +73,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   hydrate: async () => {
     const projects = await loadProjects();
-    const project = projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? createDefaultProject();
+    const storedProject = projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? createDefaultProject();
+    const project = setMediaDuration(storedProject, storedProject.media.duration);
     const blob = project.media.blobId ? await loadBlob(project.media.blobId) : null;
     const mediaUrl = blob ? URL.createObjectURL(blob) : null;
     set({ project, mediaBlob: blob ?? null, mediaUrl });
