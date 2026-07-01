@@ -1,4 +1,4 @@
-import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { Project } from "../src/types/project";
@@ -55,6 +55,24 @@ const toAssTime = (seconds: number) => {
 };
 
 const ffExprNumber = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback).toFixed(6);
+const filterAvailability = new Map<string, boolean>();
+
+export const ffmpegHasFilter = (filterName: string) => {
+  const cached = filterAvailability.get(filterName);
+  if (cached !== undefined) return cached;
+  const result = spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" });
+  const available =
+    result.status === 0 &&
+    result.stdout
+      .split("\n")
+      .some((line) => line.trim().split(/\s+/).some((part) => part === filterName));
+  filterAvailability.set(filterName, available);
+  return available;
+};
+
+const escapeFilterPath = (filePath: string) => filePath.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:");
+
+export const buildSubtitleFilter = (subtitlePath: string) => `subtitles=filename='${escapeFilterPath(subtitlePath)}'`;
 
 const nestedZoomExpression = (
   project: Project,
@@ -111,6 +129,8 @@ ${body}
 export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: Project, renderDir: string) => {
   const { width, height } = sizeFor(project.exportSettings.resolution, project.style.aspectRatio);
   const subtitlePath = writeSubtitleFile(project, renderDir);
+  const canBurnSubtitles = Boolean(subtitlePath && ffmpegHasFilter("subtitles"));
+  const shouldMuxSoftSubtitles = Boolean(subtitlePath && !canBurnSubtitles);
   const bg = project.style.background.replace("#", "0x");
   const padding = Math.max(0, Math.round(project.style.padding));
   const scaleWidth = Math.max(32, width - padding * 2);
@@ -124,7 +144,7 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
     `fps=${project.exportSettings.fps}`
   ];
 
-  if (subtitlePath) postVideoFilters.push(`subtitles='${subtitlePath.replace(/'/g, "'\\''")}'`);
+  if (subtitlePath && canBurnSubtitles) postVideoFilters.push(buildSubtitleFilter(subtitlePath));
 
   const filterParts: string[] = [];
   const zoomCropFilter = buildZoomCropFilter(project);
@@ -162,10 +182,11 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
 
   filterParts.push(`[vbase]${postVideoFilters.join(",")}[vout]`);
 
-  const args = [
-    "-y",
-    "-i",
-    inputPath,
+  const args = ["-y", "-i", inputPath];
+
+  if (subtitlePath && shouldMuxSoftSubtitles) args.push("-i", subtitlePath);
+
+  args.push(
     "-filter_complex",
     filterParts.join(";"),
     "-map",
@@ -178,14 +199,17 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
     "veryfast",
     "-r",
     String(project.exportSettings.fps)
-  ];
+  );
 
   if (project.media.hasAudio) args.push("-map", "[abase]");
+  if (subtitlePath && shouldMuxSoftSubtitles) args.push("-map", "1:0");
 
   if (project.exportSettings.format === "webm") {
     args.push("-b:v", "0", "-c:a", "libopus");
+    if (subtitlePath && shouldMuxSoftSubtitles) args.push("-c:s", "webvtt");
   } else {
     args.push("-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart");
+    if (subtitlePath && shouldMuxSoftSubtitles) args.push("-c:s", "mov_text");
   }
 
   args.push(outputPath);
@@ -198,9 +222,11 @@ export const startRender = (job: RenderJob, project: Project, renderDir: string)
   job.progress = 5;
   const child = spawn("ffmpeg", args);
   job.process = child;
+  let stderrTail = "";
 
   child.stderr.on("data", (chunk) => {
     const text = chunk.toString();
+    stderrTail = `${stderrTail}${text}`.slice(-1800);
     const timeMatch = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
     if (timeMatch && project.media.duration) {
       const seconds = Number(timeMatch[1]) * 3600 + Number(timeMatch[2]) * 60 + Number(timeMatch[3]);
@@ -222,7 +248,13 @@ export const startRender = (job: RenderJob, project: Project, renderDir: string)
       job.progress = 100;
     } else {
       job.status = "failed";
-      job.error ??= `FFmpeg exited with code ${code}. Confirm ffmpeg is installed and the source video is readable.`;
+      const detail = stderrTail
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(-5)
+        .join(" ");
+      job.error ??= `FFmpeg exited with code ${code}.${detail ? ` ${detail}` : " Confirm ffmpeg is installed and the source video is readable."}`;
     }
   });
 };

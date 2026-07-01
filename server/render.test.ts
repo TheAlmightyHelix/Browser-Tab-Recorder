@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultProject } from "../src/lib/defaultProject";
-import { buildFfmpegArgs, buildZoomCropFilter, writeSubtitleFile } from "./render";
+import { buildFfmpegArgs, buildZoomCropFilter, ffmpegHasFilter, writeSubtitleFile } from "./render";
 
 describe("render helpers", () => {
   it("builds mp4 ffmpeg args with sizing and captions", () => {
@@ -14,9 +14,16 @@ describe("render helpers", () => {
     };
 
     const args = buildFfmpegArgs("/tmp/in.webm", "/tmp/out.mp4", project, dir);
+    const joined = args.join(" ");
 
     expect(args).toContain("-filter_complex");
-    expect(args.join(" ")).toContain("subtitles=");
+    if (ffmpegHasFilter("subtitles")) {
+      expect(joined).toContain("subtitles=filename=");
+    } else {
+      expect(args).toContain("-map");
+      expect(args).toContain("1:0");
+      expect(args).toContain("mov_text");
+    }
     expect(args).toContain("libx264");
     expect(args.at(-1)).toBe("/tmp/out.mp4");
   });
