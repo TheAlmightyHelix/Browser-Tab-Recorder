@@ -1,5 +1,5 @@
 import { Circle, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 
 const aspectClass: Record<string, string> = {
@@ -11,6 +11,8 @@ const aspectClass: Record<string, string> = {
 
 export const PreviewStage = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaFrameRef = useRef<HTMLDivElement | null>(null);
+  const [mediaSize, setMediaSize] = useState({ width: 0, height: 0 });
   const {
     project,
     mediaUrl,
@@ -33,14 +35,32 @@ export const PreviewStage = () => {
         .sort((a, b) => b.time - a.time)[0],
     [currentTime, project.zoomKeyframes]
   );
+  const activeTransform = activeZoom && mediaSize.width && mediaSize.height
+    ? {
+        scale: activeZoom.scale,
+        x: mediaSize.width * (0.5 - (activeZoom.scale * activeZoom.x) / 100),
+        y: mediaSize.height * (0.5 - (activeZoom.scale * activeZoom.y) / 100)
+      }
+    : { scale: 1, x: 0, y: 0 };
 
   const videoStyle = {
     borderRadius: `${project.style.borderRadius}px`,
     boxShadow: `0 ${Math.round(project.style.shadow / 2)}px ${project.style.shadow}px rgba(0,0,0,.38)`,
-    transform: activeZoom
-      ? `scale(${activeZoom.scale}) translate(${50 - activeZoom.x}%, ${50 - activeZoom.y}%)`
-      : "scale(1) translate(0, 0)"
+    transform: `matrix(${activeTransform.scale}, 0, 0, ${activeTransform.scale}, ${activeTransform.x}, ${activeTransform.y})`,
+    transformOrigin: "0 0"
   };
+  const selectedMarker = selectedZoom
+    ? {
+        left:
+          activeZoom?.id === selectedZoom.id && mediaSize.width
+            ? `${((selectedZoom.x / 100) * mediaSize.width * activeTransform.scale + activeTransform.x) / mediaSize.width * 100}%`
+            : `${selectedZoom.x}%`,
+        top:
+          activeZoom?.id === selectedZoom.id && mediaSize.height
+            ? `${((selectedZoom.y / 100) * mediaSize.height * activeTransform.scale + activeTransform.y) / mediaSize.height * 100}%`
+            : `${selectedZoom.y}%`
+      }
+    : null;
 
   useEffect(() => {
     const video = videoRef.current;
@@ -57,6 +77,32 @@ export const PreviewStage = () => {
       video.pause();
     }
   }, [isPlaying, mediaUrl, setPlaying]);
+
+  useEffect(() => {
+    const frame = mediaFrameRef.current;
+    if (!frame) return undefined;
+    const updateSize = () => {
+      const rect = frame.getBoundingClientRect();
+      setMediaSize({ width: rect.width, height: rect.height });
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [mediaUrl]);
+
+  const setZoomTargetFromClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!selectedZoom || !mediaFrameRef.current || !mediaSize.width || !mediaSize.height) return;
+    const rect = mediaFrameRef.current.getBoundingClientRect();
+    const visualX = event.clientX - rect.left;
+    const visualY = event.clientY - rect.top;
+    const sourceX = (visualX - activeTransform.x) / activeTransform.scale;
+    const sourceY = (visualY - activeTransform.y) / activeTransform.scale;
+    updateZoom(selectedZoom.id, {
+      x: Math.min(100, Math.max(0, (sourceX / mediaSize.width) * 100)),
+      y: Math.min(100, Math.max(0, (sourceY / mediaSize.height) * 100))
+    });
+  };
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-ink">
@@ -92,18 +138,16 @@ export const PreviewStage = () => {
         >
           {mediaUrl ? (
             <>
+              {selectedZoom && (
+                <div className="absolute left-4 top-4 z-20 rounded-md border border-yellow-300/40 bg-black/70 px-3 py-2 text-xs text-mist shadow-frame backdrop-blur">
+                  <p className="font-medium text-yellow-200">Set zoom target</p>
+                  <p className="text-mist/60">Click the point you want centered during this zoom.</p>
+                </div>
+              )}
               <div
+                ref={mediaFrameRef}
                 className={selectedZoom ? "relative max-h-full max-w-full cursor-crosshair" : "relative max-h-full max-w-full"}
-                onClick={(event) => {
-                  if (!selectedZoom || !videoRef.current) return;
-                  const rect = videoRef.current.getBoundingClientRect();
-                  const x = ((event.clientX - rect.left) / rect.width) * 100;
-                  const y = ((event.clientY - rect.top) / rect.height) * 100;
-                  updateZoom(selectedZoom.id, {
-                    x: Math.min(100, Math.max(0, x)),
-                    y: Math.min(100, Math.max(0, y))
-                  });
-                }}
+                onClick={setZoomTargetFromClick}
               >
                 <video
                   ref={videoRef}
@@ -120,15 +164,15 @@ export const PreviewStage = () => {
                     }
                   }}
                 />
-                {selectedZoom && (
+                {selectedZoom && selectedMarker && (
                   <>
                     <div
                       className="pointer-events-none absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-yellow-300 bg-black/20 shadow-frame"
-                      style={{ left: `${selectedZoom.x}%`, top: `${selectedZoom.y}%` }}
+                      style={selectedMarker}
                     />
                     <div
                       className="pointer-events-none absolute -translate-x-1/2 translate-y-3 rounded bg-yellow-300 px-2 py-1 text-[11px] font-semibold text-ink"
-                      style={{ left: `${selectedZoom.x}%`, top: `${selectedZoom.y}%` }}
+                      style={selectedMarker}
                     >
                       Zoom target
                     </div>
