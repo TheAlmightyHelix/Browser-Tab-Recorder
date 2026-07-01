@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import { createDefaultProject } from "./defaultProject";
+import { Project } from "../types/project";
+import {
+  addCaption,
+  addSegment,
+  addZoomKeyframe,
+  clearProjectRecording,
+  setMediaDuration,
+  splitSegment,
+  updateExportSettings,
+  updateSegment,
+  updateStyle
+} from "./projectOps";
+
+describe("projectOps", () => {
+  it("creates and splits timeline segments", () => {
+    const project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 10 } };
+    const withSegment = addSegment(project, 0, 10);
+    const split = splitSegment(withSegment, withSegment.segments[0].id, 4);
+
+    expect(split.segments).toHaveLength(2);
+    expect(split.segments[0]).toMatchObject({ start: 0, end: 4 });
+    expect(split.segments[1]).toMatchObject({ start: 4, end: 10 });
+  });
+
+  it("clamps segment speed and bounds", () => {
+    const project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 5 } };
+    const withSegment = addSegment(project, -3, 99);
+    const updated = updateSegment(withSegment, withSegment.segments[0].id, { speed: 20 });
+
+    expect(updated.segments[0].start).toBe(0);
+    expect(updated.segments[0].end).toBe(5);
+    expect(updated.segments[0].speed).toBe(4);
+  });
+
+  it("ignores non-finite media duration metadata", () => {
+    const project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 6 } };
+    const updated = updateSegment(project, "missing", {});
+    const nonFinite = setMediaDuration(updated, Infinity);
+
+    expect(nonFinite.media.duration).toBe(6);
+  });
+
+  it("adds zooms, captions, styles, and export settings", () => {
+    let project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 10 } };
+    project = addZoomKeyframe(project, 2);
+    project = addCaption(project, 3);
+    project = updateStyle(project, { aspectRatio: "9:16", webcam: { enabled: true } });
+    project = updateExportSettings(project, { fps: 60, quality: "high" });
+
+    expect(project.zoomKeyframes[0].scale).toBe(1.8);
+    expect(project.captions[0].text).toBe("New caption");
+    expect(project.style.aspectRatio).toBe("9:16");
+    expect(project.style.webcam.enabled).toBe(true);
+    expect(project.exportSettings).toMatchObject({ fps: 60, quality: "high" });
+  });
+
+  it("clears recording-specific project data", () => {
+    let project: Project = { ...createDefaultProject(), media: { ...createDefaultProject().media, blobId: "blob_1", duration: 10 } };
+    project = addSegment(project, 0, 10);
+    project = addZoomKeyframe(project, 2);
+    project = addCaption(project, 3);
+
+    const cleared = clearProjectRecording(project);
+
+    expect(cleared.media.blobId).toBeNull();
+    expect(cleared.media.duration).toBe(0);
+    expect(cleared.segments).toHaveLength(0);
+    expect(cleared.zoomKeyframes).toHaveLength(0);
+    expect(cleared.captions).toHaveLength(0);
+    expect(cleared.style).toEqual(project.style);
+  });
+});

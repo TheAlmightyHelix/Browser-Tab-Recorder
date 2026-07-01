@@ -1,0 +1,189 @@
+import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { Project } from "../src/types/project";
+
+export type RenderStatus = "queued" | "rendering" | "complete" | "failed";
+
+export interface RenderJob {
+  jobId: string;
+  status: RenderStatus;
+  progress: number;
+  inputPath: string;
+  outputPath: string;
+  error?: string;
+  process?: ChildProcessWithoutNullStreams;
+}
+
+const sizeFor = (resolution: Project["exportSettings"]["resolution"], aspectRatio: Project["style"]["aspectRatio"]) => {
+  const longSide = resolution === "720p" ? 1280 : resolution === "1440p" ? 2560 : 1920;
+  if (aspectRatio === "9:16") return { width: Math.round((longSide * 9) / 16), height: longSide };
+  if (aspectRatio === "1:1") return { width: Math.min(longSide, 1440), height: Math.min(longSide, 1440) };
+  if (aspectRatio === "4:3") return { width: longSide, height: Math.round((longSide * 3) / 4) };
+  return { width: longSide, height: Math.round((longSide * 9) / 16) };
+};
+
+const crfFor = (quality: Project["exportSettings"]["quality"]) => {
+  if (quality === "high") return "17";
+  if (quality === "draft") return "28";
+  return "22";
+};
+
+const atempoChain = (speed: number) => {
+  const filters: string[] = [];
+  let remaining = speed;
+  while (remaining > 2) {
+    filters.push("atempo=2");
+    remaining /= 2;
+  }
+  while (remaining < 0.5) {
+    filters.push("atempo=0.5");
+    remaining /= 0.5;
+  }
+  filters.push(`atempo=${remaining.toFixed(3)}`);
+  return filters.join(",");
+};
+
+const toAssTime = (seconds: number) => {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  const cs = Math.floor((seconds % 1) * 100);
+  return `${hours}:${minutes.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${cs
+    .toString()
+    .padStart(2, "0")}`;
+};
+
+export const writeSubtitleFile = (project: Project, renderDir: string) => {
+  if (project.captions.length === 0) return null;
+  const subtitlePath = path.join(renderDir, "captions.ass");
+  const body = project.captions
+    .map((caption) => `Dialogue: 0,${toAssTime(caption.start)},${toAssTime(caption.end)},Default,,0,0,0,,${caption.text.replace(/\n/g, "\\N")}`)
+    .join("\n");
+  fs.writeFileSync(
+    subtitlePath,
+    `[Script Info]
+ScriptType: v4.00+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Inter,46,&H00FFFFFF,&H00FFFFFF,&H99000000,&H99000000,0,0,0,0,100,100,0,0,3,2,0,2,80,80,58,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+${body}
+`
+  );
+  return subtitlePath;
+};
+
+export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: Project, renderDir: string) => {
+  const { width, height } = sizeFor(project.exportSettings.resolution, project.style.aspectRatio);
+  const subtitlePath = writeSubtitleFile(project, renderDir);
+  const bg = project.style.background.replace("#", "0x");
+  const padding = Math.max(0, Math.round(project.style.padding));
+  const scaleWidth = Math.max(32, width - padding * 2);
+  const scaleHeight = Math.max(32, height - padding * 2);
+  const segments = project.segments.length
+    ? project.segments
+    : [{ id: "full", start: 0, end: project.media.duration || 0, speed: 1 }];
+  const postVideoFilters = [
+    `scale=${scaleWidth}:${scaleHeight}:force_original_aspect_ratio=decrease`,
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:${bg}`,
+    `fps=${project.exportSettings.fps}`
+  ];
+
+  if (subtitlePath) postVideoFilters.push(`subtitles='${subtitlePath.replace(/'/g, "'\\''")}'`);
+
+  const filterParts: string[] = [];
+
+  segments.forEach((segment, index) => {
+    const speed = Math.max(0.25, Math.min(4, segment.speed || 1));
+    const end = Math.max(segment.start + 0.1, segment.end || project.media.duration || segment.start + 0.1);
+    filterParts.push(`[0:v]trim=start=${segment.start}:end=${end},setpts=(PTS-STARTPTS)/${speed.toFixed(3)}[v${index}]`);
+
+    if (project.media.hasAudio) {
+      filterParts.push(
+        `[0:a]atrim=start=${segment.start}:end=${end},asetpts=PTS-STARTPTS,${atempoChain(speed)}[a${index}]`
+      );
+    }
+  });
+
+  if (segments.length > 1) {
+    const concatInputs = segments
+      .map((_segment, index) => (project.media.hasAudio ? `[v${index}][a${index}]` : `[v${index}]`))
+      .join("");
+    filterParts.push(
+      `${concatInputs}concat=n=${segments.length}:v=1:a=${
+        project.media.hasAudio ? 1 : 0
+      }${project.media.hasAudio ? "[vbase][abase]" : "[vbase]"}`
+    );
+  } else {
+    filterParts.push(`[v0]null[vbase]`);
+    if (project.media.hasAudio) filterParts.push(`[a0]anull[abase]`);
+  }
+
+  filterParts.push(`[vbase]${postVideoFilters.join(",")}[vout]`);
+
+  const args = [
+    "-y",
+    "-i",
+    inputPath,
+    "-filter_complex",
+    filterParts.join(";"),
+    "-map",
+    "[vout]",
+    "-c:v",
+    project.exportSettings.format === "webm" ? "libvpx-vp9" : "libx264",
+    "-crf",
+    crfFor(project.exportSettings.quality),
+    "-preset",
+    "veryfast",
+    "-r",
+    String(project.exportSettings.fps)
+  ];
+
+  if (project.media.hasAudio) args.push("-map", "[abase]");
+
+  if (project.exportSettings.format === "webm") {
+    args.push("-b:v", "0", "-c:a", "libopus");
+  } else {
+    args.push("-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart");
+  }
+
+  args.push(outputPath);
+  return args;
+};
+
+export const startRender = (job: RenderJob, project: Project, renderDir: string) => {
+  const args = buildFfmpegArgs(job.inputPath, job.outputPath, project, renderDir);
+  job.status = "rendering";
+  job.progress = 5;
+  const child = spawn("ffmpeg", args);
+  job.process = child;
+
+  child.stderr.on("data", (chunk) => {
+    const text = chunk.toString();
+    const timeMatch = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
+    if (timeMatch && project.media.duration) {
+      const seconds = Number(timeMatch[1]) * 3600 + Number(timeMatch[2]) * 60 + Number(timeMatch[3]);
+      job.progress = Math.min(95, Math.max(job.progress, (seconds / project.media.duration) * 100));
+    }
+  });
+
+  child.on("error", (error) => {
+    job.status = "failed";
+    job.error =
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? "FFmpeg executable was not found on PATH. Install ffmpeg to render exports."
+        : error.message;
+  });
+
+  child.on("close", (code) => {
+    if (code === 0) {
+      job.status = "complete";
+      job.progress = 100;
+    } else {
+      job.status = "failed";
+      job.error ??= `FFmpeg exited with code ${code}. Confirm ffmpeg is installed and the source video is readable.`;
+    }
+  });
+};
