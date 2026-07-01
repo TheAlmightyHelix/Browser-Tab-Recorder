@@ -19,6 +19,7 @@ export const Timeline = () => {
     setPlaying,
     addSegment,
     addZoom,
+    addCaption,
     updateSegment,
     updateZoom,
     updateCaption,
@@ -234,14 +235,32 @@ export const Timeline = () => {
           <p className="text-xs text-mist/45">{duration ? `${duration.toFixed(1)}s source` : "Record to start editing"}</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            className="flex h-8 items-center gap-2 rounded-md border border-line bg-rail px-3 text-xs text-mist disabled:cursor-not-allowed disabled:opacity-45"
-            disabled={!duration}
-            onClick={() => addSegment(currentTime, Math.min(duration, currentTime + 3))}
-            title="Add a non-overlapping video clip from the current playhead."
-          >
-            Add clip
-          </button>
+          <div className="flex overflow-hidden rounded-md border border-line bg-rail">
+            <button
+              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!duration}
+              onClick={() => addSegment(currentTime, Math.min(duration, currentTime + 3))}
+              title="Add a non-overlapping video clip from the current playhead."
+            >
+              + Clip
+            </button>
+            <button
+              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!duration}
+              onClick={() => addZoom(currentTime)}
+              title="Add a zoom block at the current playhead."
+            >
+              + Zoom
+            </button>
+            <button
+              className="h-8 px-3 text-xs text-mist transition hover:bg-mist/5 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={!duration}
+              onClick={() => addCaption(currentTime)}
+              title="Add a caption range at the current playhead."
+            >
+              + Caption
+            </button>
+          </div>
           <IconButton
             label="Split selected segment"
             disabled={!selectedSegmentId}

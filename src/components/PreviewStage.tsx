@@ -1,4 +1,3 @@
-import { Circle, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 
@@ -22,8 +21,6 @@ export const PreviewStage = () => {
     setCurrentTime,
     setPlaying,
     setMediaDuration,
-    addZoom,
-    addCaption,
     selectZoom,
     updateZoom
   } = useEditorStore();
@@ -107,28 +104,10 @@ export const PreviewStage = () => {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-ink">
-      <div className="flex h-12 items-center justify-between border-b border-line px-4">
+      <div className="flex h-12 items-center border-b border-line px-4">
         <div>
           <h1 className="text-sm font-semibold text-mist">Product Recording App</h1>
           <p className="text-xs text-mist/45">{project.name}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            className="flex h-8 items-center gap-2 rounded-md border border-line bg-rail px-3 text-xs text-mist transition hover:border-mist/40"
-            disabled={!mediaUrl}
-            onClick={() => addZoom(currentTime)}
-          >
-            <Plus size={14} />
-            Zoom
-          </button>
-          <button
-            className="flex h-8 items-center gap-2 rounded-md border border-line bg-rail px-3 text-xs text-mist transition hover:border-mist/40"
-            disabled={!mediaUrl}
-            onClick={() => addCaption(currentTime)}
-          >
-            <Circle size={12} />
-            Caption
-          </button>
         </div>
       </div>
 
