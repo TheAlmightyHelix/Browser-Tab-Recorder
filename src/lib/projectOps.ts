@@ -2,9 +2,67 @@ import { CaptionCue, ExportSettings, Project, ProjectStylePatch, Segment, ZoomKe
 import { createId } from "./defaultProject";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const MIN_SEGMENT_DURATION = 0.1;
+const MIN_ZOOM_DURATION = 0.5;
 const finiteOr = (value: unknown, fallback: number) => {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
+};
+
+interface TimelineRange {
+  id: string;
+  start: number;
+  end: number;
+}
+
+const findAvailableRange = (
+  ranges: TimelineRange[],
+  requestedStart: number,
+  requestedEnd: number,
+  duration: number,
+  minDuration: number
+) => {
+  if (duration < minDuration) return null;
+  const sorted = ranges
+    .map((range) => ({
+      ...range,
+      start: clamp(range.start, 0, duration),
+      end: clamp(range.end, 0, duration)
+    }))
+    .filter((range) => range.end - range.start >= minDuration)
+    .sort((a, b) => a.start - b.start);
+
+  const gaps: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  sorted.forEach((range) => {
+    if (range.start - cursor >= minDuration) gaps.push({ start: cursor, end: range.start });
+    cursor = Math.max(cursor, range.end);
+  });
+  if (duration - cursor >= minDuration) gaps.push({ start: cursor, end: duration });
+
+  const start = clamp(finiteOr(requestedStart, 0), 0, duration);
+  const end = clamp(finiteOr(requestedEnd, start + minDuration), start + minDuration, duration);
+  const intersectingGap =
+    gaps.find((gap) => start >= gap.start && start <= gap.end - minDuration) ??
+    gaps.find((gap) => end > gap.start && start < gap.end);
+
+  if (!intersectingGap) return null;
+  const nextStart = clamp(start, intersectingGap.start, intersectingGap.end - minDuration);
+  const nextEnd = clamp(end, nextStart + minDuration, intersectingGap.end);
+  return { start: nextStart, end: nextEnd };
+};
+
+const withoutOverlaps = <T extends TimelineRange>(ranges: T[], duration: number, minDuration: number) => {
+  let cursor = 0;
+  return [...ranges]
+    .sort((a, b) => a.start - b.start)
+    .flatMap((range) => {
+      const start = clamp(Math.max(range.start, cursor), 0, duration);
+      const end = clamp(Math.max(range.end, start + minDuration), start + minDuration, duration);
+      if (end - start < minDuration) return [];
+      cursor = end;
+      return [{ ...range, start, end }];
+    });
 };
 
 export const touch = (project: Project): Project => ({
@@ -14,7 +72,7 @@ export const touch = (project: Project): Project => ({
 
 export const normalizeSegment = (segment: Segment, duration: number): Segment => {
   const start = clamp(Number(segment.start) || 0, 0, duration);
-  const end = clamp(Number(segment.end) || 0, start + 0.1, duration || start + 0.1);
+  const end = clamp(Number(segment.end) || 0, start + MIN_SEGMENT_DURATION, duration || start + MIN_SEGMENT_DURATION);
   return {
     ...segment,
     start,
@@ -25,12 +83,12 @@ export const normalizeSegment = (segment: Segment, duration: number): Segment =>
 
 export const normalizeZoomKeyframe = (zoom: ZoomKeyframe, duration: number): ZoomKeyframe => {
   const time = clamp(finiteOr(zoom.time, 0), 0, duration);
-  const fallbackDuration = Math.min(2.5, Math.max(0.5, duration - time || 2.5));
-  const maxDuration = Math.max(0.5, duration - time || fallbackDuration);
+  const fallbackDuration = Math.min(2.5, Math.max(MIN_ZOOM_DURATION, duration - time || 2.5));
+  const maxDuration = Math.max(MIN_ZOOM_DURATION, duration - time || fallbackDuration);
   return {
     ...zoom,
     time,
-    duration: clamp(finiteOr(zoom.duration, fallbackDuration), 0.5, maxDuration),
+    duration: clamp(finiteOr(zoom.duration, fallbackDuration), MIN_ZOOM_DURATION, maxDuration),
     x: clamp(finiteOr(zoom.x, 50), 0, 100),
     y: clamp(finiteOr(zoom.y, 50), 0, 100),
     scale: clamp(finiteOr(zoom.scale, 1.8), 1, 3)
@@ -39,37 +97,63 @@ export const normalizeZoomKeyframe = (zoom: ZoomKeyframe, duration: number): Zoo
 
 export const setMediaDuration = (project: Project, duration: number): Project => {
   const normalizedDuration = Number.isFinite(duration) ? Math.max(0, duration) : project.media.duration;
+  const normalizedSegments =
+    project.segments.length > 0
+      ? withoutOverlaps(
+          project.segments.map((segment) => normalizeSegment(segment, normalizedDuration)),
+          normalizedDuration,
+          MIN_SEGMENT_DURATION
+        )
+      : normalizedDuration > 0
+        ? [{ id: createId("segment"), start: 0, end: normalizedDuration, speed: 1 }]
+        : [];
+  const normalizedZooms = withoutOverlaps(
+    project.zoomKeyframes
+      .map((zoom) => normalizeZoomKeyframe(zoom, normalizedDuration))
+      .map((zoom) => ({ ...zoom, start: zoom.time, end: zoom.time + zoom.duration })),
+    normalizedDuration,
+    MIN_ZOOM_DURATION
+  ).map(({ start, end, ...zoom }) => ({ ...zoom, time: start, duration: end - start }));
+
   return touch({
     ...project,
     media: { ...project.media, duration: normalizedDuration },
-    segments:
-      project.segments.length > 0
-        ? project.segments.map((segment) => normalizeSegment(segment, normalizedDuration))
-        : normalizedDuration > 0
-        ? [{ id: createId("segment"), start: 0, end: normalizedDuration, speed: 1 }]
-        : [],
-    zoomKeyframes: project.zoomKeyframes.map((zoom) => normalizeZoomKeyframe(zoom, normalizedDuration))
+    segments: normalizedSegments,
+    zoomKeyframes: normalizedZooms
   });
 };
 
-export const addSegment = (project: Project, start: number, end: number): Project =>
-  touch({
+export const addSegment = (project: Project, start: number, end: number): Project => {
+  const available = findAvailableRange(project.segments, start, end, project.media.duration, MIN_SEGMENT_DURATION);
+  if (!available) return project;
+  return touch({
     ...project,
     segments: [
       ...project.segments,
-      normalizeSegment({ id: createId("segment"), start, end, speed: 1 }, project.media.duration)
+      normalizeSegment({ id: createId("segment"), start: available.start, end: available.end, speed: 1 }, project.media.duration)
     ].sort((a, b) => a.start - b.start)
   });
+};
 
-export const updateSegment = (project: Project, id: string, patch: Partial<Segment>): Project =>
-  touch({
+export const updateSegment = (project: Project, id: string, patch: Partial<Segment>): Project => {
+  const segment = project.segments.find((item) => item.id === id);
+  if (!segment) return project;
+  const desired = normalizeSegment({ ...segment, ...patch }, project.media.duration);
+  const available = findAvailableRange(
+    project.segments.filter((item) => item.id !== id),
+    desired.start,
+    desired.end,
+    project.media.duration,
+    MIN_SEGMENT_DURATION
+  );
+  if (!available) return project;
+  return touch({
     ...project,
     segments: project.segments
-      .map((segment) =>
-        segment.id === id ? normalizeSegment({ ...segment, ...patch }, project.media.duration) : segment
-      )
+      .map((item) => (item.id === id ? { ...desired, start: available.start, end: available.end } : item))
       .sort((a, b) => a.start - b.start)
   });
+};
 
 export const deleteSegment = (project: Project, id: string): Project =>
   touch({
@@ -96,15 +180,24 @@ export const splitSegment = (project: Project, id: string, time: number): Projec
   });
 };
 
-export const addZoomKeyframe = (project: Project, time: number): Project =>
-  touch({
+export const addZoomKeyframe = (project: Project, time: number): Project => {
+  const start = clamp(time, 0, project.media.duration || time);
+  const available = findAvailableRange(
+    project.zoomKeyframes.map((zoom) => ({ id: zoom.id, start: zoom.time, end: zoom.time + zoom.duration })),
+    start,
+    start + 2.5,
+    project.media.duration,
+    MIN_ZOOM_DURATION
+  );
+  if (!available) return project;
+  return touch({
     ...project,
     zoomKeyframes: [
       ...project.zoomKeyframes,
       {
         id: createId("zoom"),
-        time: clamp(time, 0, project.media.duration || time),
-        duration: Math.min(2.5, Math.max(0.5, (project.media.duration || time + 2.5) - time)),
+        time: available.start,
+        duration: available.end - available.start,
         x: 50,
         y: 50,
         scale: 1.8,
@@ -112,18 +205,33 @@ export const addZoomKeyframe = (project: Project, time: number): Project =>
       }
     ].sort((a, b) => a.time - b.time)
   });
+};
 
-export const updateZoomKeyframe = (project: Project, id: string, patch: Partial<ZoomKeyframe>): Project =>
-  touch({
+export const updateZoomKeyframe = (project: Project, id: string, patch: Partial<ZoomKeyframe>): Project => {
+  const zoom = project.zoomKeyframes.find((item) => item.id === id);
+  if (!zoom) return project;
+  const desired = normalizeZoomKeyframe({ ...zoom, ...patch }, project.media.duration);
+  const available = findAvailableRange(
+    project.zoomKeyframes
+      .filter((item) => item.id !== id)
+      .map((item) => ({ id: item.id, start: item.time, end: item.time + item.duration })),
+    desired.time,
+    desired.time + desired.duration,
+    project.media.duration,
+    MIN_ZOOM_DURATION
+  );
+  if (!available) return project;
+  return touch({
     ...project,
     zoomKeyframes: project.zoomKeyframes
-      .map((zoom) =>
-        zoom.id === id
-          ? normalizeZoomKeyframe({ ...zoom, ...patch }, project.media.duration)
-          : zoom
+      .map((item) =>
+        item.id === id
+          ? { ...desired, time: available.start, duration: available.end - available.start }
+          : item
       )
       .sort((a, b) => a.time - b.time)
   });
+};
 
 export const deleteZoomKeyframe = (project: Project, id: string): Project =>
   touch({

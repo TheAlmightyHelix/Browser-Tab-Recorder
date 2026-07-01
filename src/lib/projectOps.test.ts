@@ -35,6 +35,18 @@ describe("projectOps", () => {
     expect(updated.segments[0].speed).toBe(4);
   });
 
+  it("prevents video segments from overlapping", () => {
+    let project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 10 } };
+    project = addSegment(project, 0, 4);
+    project = addSegment(project, 4, 8);
+
+    const expanded = updateSegment(project, project.segments[0].id, { end: 6 });
+    const overlappedAdd = addSegment(expanded, 2, 5);
+
+    expect(expanded.segments[0].end).toBe(4);
+    expect(overlappedAdd.segments).toHaveLength(2);
+  });
+
   it("ignores non-finite media duration metadata", () => {
     const project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 6 } };
     const updated = updateSegment(project, "missing", {});
@@ -71,6 +83,21 @@ describe("projectOps", () => {
       y: 100,
       scale: 3
     });
+  });
+
+  it("prevents zoom ranges from overlapping", () => {
+    let project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 10 } };
+    project = addZoomKeyframe(project, 1);
+    project = addZoomKeyframe(project, 2);
+
+    expect(project.zoomKeyframes).toHaveLength(2);
+    expect(project.zoomKeyframes[1].time).toBeGreaterThanOrEqual(project.zoomKeyframes[0].time + project.zoomKeyframes[0].duration);
+
+    const expanded = updateZoomKeyframe(project, project.zoomKeyframes[0].id, { duration: 8 });
+
+    expect(expanded.zoomKeyframes[0].time + expanded.zoomKeyframes[0].duration).toBeLessThanOrEqual(
+      expanded.zoomKeyframes[1].time
+    );
   });
 
   it("clears recording-specific project data", () => {

@@ -28,13 +28,39 @@ export const Timeline = () => {
     selectCaption
   } = useEditorStore();
   const duration = project.media.duration;
-  const zoomTrackRef = useRef<HTMLDivElement | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
 
   const timeFromClientX = (clientX: number) => {
-    const rect = zoomTrackRef.current?.getBoundingClientRect();
+    const rect = timelineRef.current?.getBoundingClientRect();
     if (!rect || !duration) return 0;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     return ratio * duration;
+  };
+
+  const scrubToClientX = (clientX: number) => {
+    if (!duration) return;
+    setPlaying(false);
+    setCurrentTime(timeFromClientX(clientX));
+  };
+
+  const beginScrub = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!duration) return;
+    event.preventDefault();
+    event.stopPropagation();
+    scrubToClientX(event.clientX);
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+
+    const handleMove = (moveEvent: PointerEvent) => scrubToClientX(moveEvent.clientX);
+    const handleUp = () => {
+      target.removeEventListener("pointermove", handleMove);
+      target.removeEventListener("pointerup", handleUp);
+      target.removeEventListener("pointercancel", handleUp);
+    };
+
+    target.addEventListener("pointermove", handleMove);
+    target.addEventListener("pointerup", handleUp);
+    target.addEventListener("pointercancel", handleUp);
   };
 
   const addZoomFromTrack = (clientX: number) => {
@@ -86,11 +112,12 @@ export const Timeline = () => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            className="h-8 rounded-md border border-line bg-rail px-3 text-xs text-mist"
+            className="flex h-8 items-center gap-2 rounded-md border border-line bg-rail px-3 text-xs text-mist disabled:cursor-not-allowed disabled:opacity-45"
             disabled={!duration}
             onClick={() => addSegment(currentTime, Math.min(duration, currentTime + 3))}
+            title="Add a non-overlapping video clip from the current playhead."
           >
-            Keep range
+            Add clip
           </button>
           <IconButton
             label="Split selected segment"
@@ -106,6 +133,13 @@ export const Timeline = () => {
           >
             <Trash2 size={15} />
           </IconButton>
+          <IconButton
+            label="Delete selected zoom"
+            disabled={!selectedZoomId}
+            onClick={() => selectedZoomId && deleteZoom(selectedZoomId)}
+          >
+            <Trash2 size={15} />
+          </IconButton>
         </div>
       </div>
 
@@ -115,11 +149,17 @@ export const Timeline = () => {
           <span className="grid h-8 content-center">Zooms</span>
           <span className="grid h-4 content-center">Captions</span>
         </div>
-        <div className="relative grid gap-2">
+        <div
+          ref={timelineRef}
+          className="relative grid cursor-col-resize gap-2"
+          title="Click or drag to scrub the playhead."
+          onPointerDown={beginScrub}
+        >
           <button
-            className="absolute bottom-0 top-0 z-10 w-px bg-accent"
+            className="absolute bottom-0 top-0 z-20 w-px cursor-col-resize bg-accent"
             style={{ left: pct(currentTime, duration) }}
             title="Playhead"
+            onPointerDown={beginScrub}
           />
           <div className="relative h-8 rounded bg-rail" title="Video segments kept in the export">
             {project.segments.map((segment) => (
@@ -132,6 +172,7 @@ export const Timeline = () => {
                   left: pct(segment.start, duration),
                   width: pct(segment.end - segment.start, duration)
                 }}
+                onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => selectSegment(segment.id)}
               >
                 {segment.speed}x
@@ -139,7 +180,6 @@ export const Timeline = () => {
             ))}
           </div>
           <div
-            ref={zoomTrackRef}
             className="relative h-8 rounded bg-rail/70"
             title="Click to add a zoom. Drag block edges to adjust duration. Right-click a zoom to remove it."
             onClick={(event) => addZoomFromTrack(event.clientX)}
@@ -155,6 +195,7 @@ export const Timeline = () => {
                   left: pct(zoom.time, duration),
                   width: pct(zoom.duration, duration)
                 }}
+                onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation();
                   selectZoom(zoom.id);
@@ -190,6 +231,7 @@ export const Timeline = () => {
                   left: pct(caption.start, duration),
                   width: pct(caption.end - caption.start, duration)
                 }}
+                onPointerDown={(event) => event.stopPropagation()}
                 onClick={() => selectCaption(caption.id)}
                 title={caption.text}
               />
@@ -199,7 +241,7 @@ export const Timeline = () => {
       </div>
 
       <div className="mt-3 grid grid-cols-[1fr_88px] gap-3">
-        <div className="grid grid-cols-[36px_1fr] gap-2">
+        <div className="flex items-center gap-3">
           <IconButton
             label={isPlaying ? "Pause preview" : "Play preview"}
             disabled={!duration}
@@ -207,19 +249,7 @@ export const Timeline = () => {
           >
             {isPlaying ? <Pause size={15} /> : <Play size={15} />}
           </IconButton>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(duration, 0)}
-            step={0.05}
-            value={currentTime}
-            disabled={!duration}
-            aria-label="Timeline playhead"
-            onChange={(event) => {
-              setPlaying(false);
-              setCurrentTime(Number(event.target.value));
-            }}
-          />
+          <p className="text-xs text-mist/45">Click or drag in the timeline to move the playhead.</p>
         </div>
         <span className="rounded-md border border-line bg-ink px-2 py-1 text-right text-xs text-mist/60">
           {currentTime.toFixed(2)}s
