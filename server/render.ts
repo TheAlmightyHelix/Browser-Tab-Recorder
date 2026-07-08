@@ -2,6 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_pro
 import fs from "node:fs";
 import path from "node:path";
 import { Project } from "../src/types/project";
+import { ZoomTransform, zoomTransformAtTime, zoomTransitionDuration } from "../src/lib/zoomInterpolation";
 
 export type RenderStatus = "queued" | "rendering" | "complete" | "failed";
 
@@ -90,6 +91,7 @@ interface RenderSlice {
   end: number;
   speed: number;
   zoom: TimelineZoom | null;
+  zoomSampleTime: number | null;
 }
 
 interface InputMediaProbe {
@@ -125,8 +127,8 @@ export const probeInputMedia = (inputPath: string): InputMediaProbe | null => {
   }
 };
 
-export const buildZoomCropFilter = (zoom: TimelineZoom) => {
-  if (zoom.disabled || zoom.duration <= 0 || zoom.scale <= 1) return null;
+export const buildZoomCropFilter = (zoom: Pick<ZoomTransform, "scale" | "x" | "y"> & { disabled?: boolean; duration?: number }) => {
+  if (zoom.disabled || zoom.scale <= 1.001 || zoom.duration === 0) return null;
 
   const scale = ffExprNumber(clamp(zoom.scale, 1, 3), 1);
   const centerX = ffExprNumber(clamp(zoom.x, 0, 100) / 100, 0.5);
@@ -166,7 +168,42 @@ const selectedZoomForSlice = (zooms: TimelineZoom[], start: number, end: number)
   );
 };
 
-export const buildRenderSlices = (project: Project, durationOverride?: number | null): RenderSlice[] => {
+const normalizedBoundary = (time: number) => Number(time.toFixed(6));
+
+const addZoomInterpolationBoundaries = (
+  boundaries: Set<number>,
+  zoom: TimelineZoom,
+  segment: TimelineSegment,
+  interpolationFps: number
+) => {
+  if (interpolationFps <= 0) return;
+  const transition = zoomTransitionDuration(zoom);
+  if (transition <= 0) return;
+
+  const frameStep = 1 / clamp(interpolationFps, 1, 60);
+  const zoomStart = zoom.time;
+  const zoomEnd = zoom.time + zoom.duration;
+  const ranges = [
+    [zoomStart, Math.min(zoomStart + transition, zoomEnd)] as const,
+    [Math.max(zoomEnd - transition, zoomStart), zoomEnd] as const
+  ];
+
+  ranges.forEach(([rangeStart, rangeEnd]) => {
+    const start = clamp(rangeStart, segment.start, segment.end);
+    const end = clamp(rangeEnd, segment.start, segment.end);
+    if (end - start <= 0.001) return;
+    boundaries.add(normalizedBoundary(start));
+    boundaries.add(normalizedBoundary(end));
+
+    let cursor = start + frameStep;
+    while (cursor < end - 0.001) {
+      boundaries.add(normalizedBoundary(cursor));
+      cursor += frameStep;
+    }
+  });
+};
+
+export const buildRenderSlices = (project: Project, durationOverride?: number | null, interpolationFps = 0): RenderSlice[] => {
   const duration = Math.max(0, finiteNumber(durationOverride ?? project.media.duration, 0));
   const segments =
     project.segments.length > 0
@@ -185,18 +222,21 @@ export const buildRenderSlices = (project: Project, durationOverride?: number | 
         const zoomEnd = clamp(zoom.time + zoom.duration, segment.start, segment.end);
         if (zoomStart > segment.start && zoomStart < segment.end) boundaries.add(zoomStart);
         if (zoomEnd > segment.start && zoomEnd < segment.end) boundaries.add(zoomEnd);
+        addZoomInterpolationBoundaries(boundaries, zoom, segment, interpolationFps);
       });
 
-      const sortedBoundaries = [...boundaries].sort((a, b) => a - b);
+      const sortedBoundaries = [...boundaries].map(normalizedBoundary).sort((a, b) => a - b);
       return sortedBoundaries.slice(0, -1).flatMap((start, index) => {
         const end = sortedBoundaries[index + 1];
         if (end - start < 0.001) return [];
+        const zoom = selectedZoomForSlice(zooms, start, end);
         return [
           {
             start,
             end,
             speed: segment.speed,
-            zoom: selectedZoomForSlice(zooms, start, end)
+            zoom,
+            zoomSampleTime: zoom ? start + (end - start) / 2 : null
           }
         ];
       });
@@ -252,7 +292,7 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   const padding = Math.max(0, Math.round(renderProject.style.padding));
   const scaleWidth = Math.max(32, width - padding * 2);
   const scaleHeight = Math.max(32, height - padding * 2);
-  const slices = buildRenderSlices(renderProject, effectiveDuration);
+  const slices = buildRenderSlices(renderProject, effectiveDuration, renderProject.exportSettings.fps);
   if (slices.length === 0) {
     throw new Error("No exportable video range exists. Check the clip ranges against the source recording duration.");
   }
@@ -269,7 +309,8 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
 
   slices.forEach((slice, index) => {
     const speed = Math.max(0.25, Math.min(4, slice.speed || 1));
-    const zoomCropFilter = slice.zoom ? buildZoomCropFilter(slice.zoom) : null;
+    const zoomTransform = slice.zoom && slice.zoomSampleTime !== null ? zoomTransformAtTime(slice.zoom, slice.zoomSampleTime) : null;
+    const zoomCropFilter = zoomTransform ? buildZoomCropFilter(zoomTransform) : null;
     const sourceVideoFilters = [
       `trim=start=${ffTime(slice.start)}:end=${ffTime(slice.end)}`,
       `setpts=(PTS-STARTPTS)/${speed.toFixed(3)}`,

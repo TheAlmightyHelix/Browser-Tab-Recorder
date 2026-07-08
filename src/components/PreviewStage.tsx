@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
+import { activeZoomTransformAtTime } from "../lib/zoomInterpolation";
 
 const aspectClass: Record<string, string> = {
   "16:9": "aspect-video",
@@ -26,18 +27,15 @@ export const PreviewStage = () => {
   } = useEditorStore();
   const activeCaption = project.captions.find((caption) => currentTime >= caption.start && currentTime <= caption.end);
   const selectedZoom = project.zoomKeyframes.find((zoom) => zoom.id === selectedZoomId);
-  const activeZoom = useMemo(
-    () =>
-      [...project.zoomKeyframes]
-        .filter((zoom) => !zoom.disabled && zoom.time <= currentTime && currentTime <= zoom.time + zoom.duration)
-        .sort((a, b) => b.time - a.time)[0],
+  const activeZoomTransform = useMemo(
+    () => activeZoomTransformAtTime(project.zoomKeyframes, currentTime),
     [currentTime, project.zoomKeyframes]
   );
-  const activeTransform = activeZoom && mediaSize.width && mediaSize.height
+  const activeTransform = activeZoomTransform.zoom && mediaSize.width && mediaSize.height
     ? {
-        scale: activeZoom.scale,
-        x: mediaSize.width * (0.5 - (activeZoom.scale * activeZoom.x) / 100),
-        y: mediaSize.height * (0.5 - (activeZoom.scale * activeZoom.y) / 100)
+        scale: activeZoomTransform.scale,
+        x: mediaSize.width * (0.5 - (activeZoomTransform.scale * activeZoomTransform.x) / 100),
+        y: mediaSize.height * (0.5 - (activeZoomTransform.scale * activeZoomTransform.y) / 100)
       }
     : { scale: 1, x: 0, y: 0 };
 
@@ -50,11 +48,11 @@ export const PreviewStage = () => {
   const selectedMarker = selectedZoom
     ? {
         left:
-          activeZoom?.id === selectedZoom.id && mediaSize.width
+          activeZoomTransform.zoom?.id === selectedZoom.id && mediaSize.width
             ? `${((selectedZoom.x / 100) * mediaSize.width * activeTransform.scale + activeTransform.x) / mediaSize.width * 100}%`
             : `${selectedZoom.x}%`,
         top:
-          activeZoom?.id === selectedZoom.id && mediaSize.height
+          activeZoomTransform.zoom?.id === selectedZoom.id && mediaSize.height
             ? `${((selectedZoom.y / 100) * mediaSize.height * activeTransform.scale + activeTransform.y) / mediaSize.height * 100}%`
             : `${selectedZoom.y}%`
       }
@@ -65,6 +63,17 @@ export const PreviewStage = () => {
     if (!video || Math.abs(video.currentTime - currentTime) < 0.2) return;
     video.currentTime = currentTime;
   }, [currentTime, mediaUrl]);
+
+  useEffect(() => {
+    if (!isPlaying) return undefined;
+    let frame = 0;
+    const syncPlayhead = () => {
+      if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
+      frame = requestAnimationFrame(syncPlayhead);
+    };
+    frame = requestAnimationFrame(syncPlayhead);
+    return () => cancelAnimationFrame(frame);
+  }, [isPlaying, mediaUrl, setCurrentTime]);
 
   useEffect(() => {
     const video = videoRef.current;

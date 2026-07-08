@@ -58,6 +58,7 @@ describe("render helpers", () => {
 
     const filter = buildZoomCropFilter(project.zoomKeyframes[0]);
     const slices = buildRenderSlices(project);
+    const interpolatedSlices = buildRenderSlices(project, null, 30);
     const args = buildFfmpegArgs("/tmp/in.webm", "/tmp/out.mp4", project, dir).join(" ");
 
     expect(slices).toMatchObject([
@@ -65,17 +66,19 @@ describe("render helpers", () => {
       { start: 2, end: 5, zoom: project.zoomKeyframes[0] },
       { start: 5, end: 10, zoom: null }
     ]);
+    expect(interpolatedSlices.length).toBeGreaterThan(slices.length);
     expect(filter).toContain("crop=");
     expect(filter).toContain("0.250000");
     expect(filter).toContain("0.600000");
     expect(args).toContain("trim=start=0:end=2");
-    expect(args).toContain("trim=start=2:end=5");
+    expect(args).toContain("trim=start=2:end=2.033333");
     expect(args).toContain("trim=start=5:end=10");
+    expect(args).toMatch(/crop=w='iw\/1\.\d+'/);
     expect(args).toContain("crop=w='iw/2.000000'");
     expect(args).toContain("setsar=1");
     expect(args.indexOf("crop=")).toBeGreaterThan(-1);
-    expect(args.indexOf("crop=")).toBeGreaterThan(args.indexOf("trim=start=2:end=5"));
-    expect(args).toContain("concat=n=3:v=1:a=0");
+    expect(args.indexOf("crop=")).toBeGreaterThan(args.indexOf("trim=start=2:end=2.033333"));
+    expect(args).toMatch(/concat=n=\d+:v=1:a=0/);
   });
 
   it("writes subtitle files when captions exist", () => {
@@ -116,7 +119,7 @@ describe("render helpers", () => {
     expect(args).not.toContain("[0:a]");
     expect(args).not.toContain("[abase]");
     expect(args).not.toContain("-c:a");
-    expect(args).toContain("concat=n=3:v=1:a=0");
+    expect(args).toMatch(/concat=n=\d+:v=1:a=0/);
     expect(args).toContain("trim=start=0.7:end=1");
   });
 });
