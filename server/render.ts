@@ -29,6 +29,13 @@ const crfFor = (quality: Project["exportSettings"]["quality"]) => {
   return "22";
 };
 
+const finiteNumber = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback);
+
+const ffTime = (seconds: number) => {
+  const value = finiteNumber(seconds, 0);
+  return Number.isInteger(value) ? String(value) : value.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+};
+
 const atempoChain = (speed: number) => {
   const filters: string[] = [];
   let remaining = speed;
@@ -54,6 +61,7 @@ const toAssTime = (seconds: number) => {
     .padStart(2, "0")}`;
 };
 
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const ffExprNumber = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback).toFixed(6);
 const filterAvailability = new Map<string, boolean>();
 
@@ -74,35 +82,92 @@ const escapeFilterPath = (filePath: string) => filePath.replace(/\\/g, "\\\\").r
 
 export const buildSubtitleFilter = (subtitlePath: string) => `subtitles=filename='${escapeFilterPath(subtitlePath)}'`;
 
-const nestedZoomExpression = (
-  project: Project,
-  fallback: string,
-  valueForZoom: (zoom: Project["zoomKeyframes"][number]) => string
-) =>
-  [...project.zoomKeyframes]
-    .filter((zoom) => !zoom.disabled && zoom.duration > 0 && zoom.scale > 1)
-    .sort((a, b) => b.time - a.time)
-    .reduce(
-      (expression, zoom) =>
-        `if(between(t\\,${ffExprNumber(zoom.time, 0)}\\,${ffExprNumber(zoom.time + zoom.duration, zoom.time)})\\,${valueForZoom(
-          zoom
-        )}\\,${expression})`,
-      fallback
-    );
+type TimelineSegment = Project["segments"][number];
+type TimelineZoom = Project["zoomKeyframes"][number];
 
-export const buildZoomCropFilter = (project: Project) => {
-  const activeZooms = project.zoomKeyframes.filter((zoom) => !zoom.disabled && zoom.duration > 0 && zoom.scale > 1);
-  if (activeZooms.length === 0) return null;
+interface RenderSlice {
+  start: number;
+  end: number;
+  speed: number;
+  zoom: TimelineZoom | null;
+}
 
-  const scale = nestedZoomExpression(project, "1", (zoom) => ffExprNumber(Math.max(1, Math.min(3, zoom.scale)), 1));
-  const centerX = nestedZoomExpression(project, "0.5", (zoom) => ffExprNumber(Math.max(0, Math.min(100, zoom.x)) / 100, 0.5));
-  const centerY = nestedZoomExpression(project, "0.5", (zoom) => ffExprNumber(Math.max(0, Math.min(100, zoom.y)) / 100, 0.5));
-  const cropWidth = `iw/(${scale})`;
-  const cropHeight = `ih/(${scale})`;
-  const cropX = `min(max(iw*(${centerX})-(${cropWidth})/2\\,0)\\,iw-(${cropWidth}))`;
-  const cropY = `min(max(ih*(${centerY})-(${cropHeight})/2\\,0)\\,ih-(${cropHeight}))`;
+export const buildZoomCropFilter = (zoom: TimelineZoom) => {
+  if (zoom.disabled || zoom.duration <= 0 || zoom.scale <= 1) return null;
+
+  const scale = ffExprNumber(clamp(zoom.scale, 1, 3), 1);
+  const centerX = ffExprNumber(clamp(zoom.x, 0, 100) / 100, 0.5);
+  const centerY = ffExprNumber(clamp(zoom.y, 0, 100) / 100, 0.5);
+  const cropWidth = `iw/${scale}`;
+  const cropHeight = `ih/${scale}`;
+  const cropX = `min(max(iw*${centerX}-(${cropWidth})/2\\,0)\\,iw-(${cropWidth}))`;
+  const cropY = `min(max(ih*${centerY}-(${cropHeight})/2\\,0)\\,ih-(${cropHeight}))`;
 
   return `crop=w='${cropWidth}':h='${cropHeight}':x='${cropX}':y='${cropY}'`;
+};
+
+const sanitizeSegment = (segment: TimelineSegment, duration: number): TimelineSegment => {
+  const maxEnd = duration > 0 ? duration : Math.max(0.1, segment.end || 0.1);
+  const start = clamp(finiteNumber(segment.start, 0), 0, maxEnd);
+  const end = clamp(finiteNumber(segment.end, start + 0.1), start + 0.1, maxEnd || start + 0.1);
+  return {
+    ...segment,
+    start,
+    end,
+    speed: clamp(finiteNumber(segment.speed, 1), 0.25, 4)
+  };
+};
+
+const activeZoomsForSegment = (zooms: TimelineZoom[], segment: TimelineSegment) =>
+  zooms
+    .filter((zoom) => !zoom.disabled && zoom.duration > 0 && zoom.scale > 1)
+    .filter((zoom) => zoom.time < segment.end && zoom.time + zoom.duration > segment.start)
+    .sort((a, b) => a.time - b.time);
+
+const selectedZoomForSlice = (zooms: TimelineZoom[], start: number, end: number) => {
+  const midpoint = start + (end - start) / 2;
+  return (
+    zooms.find((zoom) => midpoint >= zoom.time && midpoint < zoom.time + zoom.duration) ??
+    zooms.find((zoom) => start >= zoom.time && start < zoom.time + zoom.duration) ??
+    null
+  );
+};
+
+export const buildRenderSlices = (project: Project): RenderSlice[] => {
+  const duration = Math.max(0, finiteNumber(project.media.duration, 0));
+  const segments =
+    project.segments.length > 0
+      ? project.segments
+      : [{ id: "full", start: 0, end: duration || 0.1, speed: 1 }];
+
+  return segments
+    .map((segment) => sanitizeSegment(segment, duration))
+    .sort((a, b) => a.start - b.start)
+    .flatMap((segment) => {
+      const zooms = activeZoomsForSegment(project.zoomKeyframes, segment);
+      const boundaries = new Set([segment.start, segment.end]);
+
+      zooms.forEach((zoom) => {
+        const zoomStart = clamp(zoom.time, segment.start, segment.end);
+        const zoomEnd = clamp(zoom.time + zoom.duration, segment.start, segment.end);
+        if (zoomStart > segment.start && zoomStart < segment.end) boundaries.add(zoomStart);
+        if (zoomEnd > segment.start && zoomEnd < segment.end) boundaries.add(zoomEnd);
+      });
+
+      const sortedBoundaries = [...boundaries].sort((a, b) => a - b);
+      return sortedBoundaries.slice(0, -1).flatMap((start, index) => {
+        const end = sortedBoundaries[index + 1];
+        if (end - start < 0.001) return [];
+        return [
+          {
+            start,
+            end,
+            speed: segment.speed,
+            zoom: selectedZoomForSlice(zooms, start, end)
+          }
+        ];
+      });
+    });
 };
 
 export const writeSubtitleFile = (project: Project, renderDir: string) => {
@@ -135,43 +200,41 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   const padding = Math.max(0, Math.round(project.style.padding));
   const scaleWidth = Math.max(32, width - padding * 2);
   const scaleHeight = Math.max(32, height - padding * 2);
-  const segments = project.segments.length
-    ? project.segments
-    : [{ id: "full", start: 0, end: project.media.duration || 0, speed: 1 }];
-  const postVideoFilters = [
+  const slices = buildRenderSlices(project);
+  const sliceOutputFilters = [
     `scale=${scaleWidth}:${scaleHeight}:force_original_aspect_ratio=decrease`,
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:${bg}`,
     `fps=${project.exportSettings.fps}`
   ];
 
-  if (subtitlePath && canBurnSubtitles) postVideoFilters.push(buildSubtitleFilter(subtitlePath));
+  const finalVideoFilters = subtitlePath && canBurnSubtitles ? [buildSubtitleFilter(subtitlePath)] : ["null"];
 
   const filterParts: string[] = [];
-  const zoomCropFilter = buildZoomCropFilter(project);
 
-  segments.forEach((segment, index) => {
-    const speed = Math.max(0.25, Math.min(4, segment.speed || 1));
-    const end = Math.max(segment.start + 0.1, segment.end || project.media.duration || segment.start + 0.1);
+  slices.forEach((slice, index) => {
+    const speed = Math.max(0.25, Math.min(4, slice.speed || 1));
+    const zoomCropFilter = slice.zoom ? buildZoomCropFilter(slice.zoom) : null;
     const sourceVideoFilters = [
+      `trim=start=${ffTime(slice.start)}:end=${ffTime(slice.end)}`,
+      `setpts=(PTS-STARTPTS)/${speed.toFixed(3)}`,
       ...(zoomCropFilter ? [zoomCropFilter] : []),
-      `trim=start=${segment.start}:end=${end}`,
-      `setpts=(PTS-STARTPTS)/${speed.toFixed(3)}`
+      ...sliceOutputFilters
     ];
     filterParts.push(`[0:v]${sourceVideoFilters.join(",")}[v${index}]`);
 
     if (project.media.hasAudio) {
       filterParts.push(
-        `[0:a]atrim=start=${segment.start}:end=${end},asetpts=PTS-STARTPTS,${atempoChain(speed)}[a${index}]`
+        `[0:a]atrim=start=${ffTime(slice.start)}:end=${ffTime(slice.end)},asetpts=PTS-STARTPTS,${atempoChain(speed)}[a${index}]`
       );
     }
   });
 
-  if (segments.length > 1) {
-    const concatInputs = segments
-      .map((_segment, index) => (project.media.hasAudio ? `[v${index}][a${index}]` : `[v${index}]`))
+  if (slices.length > 1) {
+    const concatInputs = slices
+      .map((_slice, index) => (project.media.hasAudio ? `[v${index}][a${index}]` : `[v${index}]`))
       .join("");
     filterParts.push(
-      `${concatInputs}concat=n=${segments.length}:v=1:a=${
+      `${concatInputs}concat=n=${slices.length}:v=1:a=${
         project.media.hasAudio ? 1 : 0
       }${project.media.hasAudio ? "[vbase][abase]" : "[vbase]"}`
     );
@@ -180,7 +243,7 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
     if (project.media.hasAudio) filterParts.push(`[a0]anull[abase]`);
   }
 
-  filterParts.push(`[vbase]${postVideoFilters.join(",")}[vout]`);
+  filterParts.push(`[vbase]${finalVideoFilters.join(",")}[vout]`);
 
   const args = ["-y", "-i", inputPath];
 
