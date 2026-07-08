@@ -72,6 +72,7 @@ describe("render helpers", () => {
     expect(args).toContain("trim=start=2:end=5");
     expect(args).toContain("trim=start=5:end=10");
     expect(args).toContain("crop=w='iw/2.000000'");
+    expect(args).toContain("setsar=1");
     expect(args.indexOf("crop=")).toBeGreaterThan(-1);
     expect(args.indexOf("crop=")).toBeGreaterThan(args.indexOf("trim=start=2:end=5"));
     expect(args).toContain("concat=n=3:v=1:a=0");

@@ -259,6 +259,7 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   const sliceOutputFilters = [
     `scale=${scaleWidth}:${scaleHeight}:force_original_aspect_ratio=decrease`,
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:${bg}`,
+    "setsar=1",
     `fps=${renderProject.exportSettings.fps}`
   ];
 
@@ -343,7 +344,7 @@ const usefulFfmpegError = (stderr: string) => {
     .map((line) => line.trim())
     .filter(Boolean);
   const important = lines.filter((line) =>
-    /error|invalid|failed|matches no streams|does not contain|cannot|could not|nothing was written/i.test(line)
+    /error|invalid|failed|matches no streams|does not contain|cannot|could not|nothing was written|do not match/i.test(line)
   );
   return (important.length ? important : lines).slice(-10).join(" ");
 };
