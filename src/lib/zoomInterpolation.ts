@@ -10,12 +10,12 @@ export interface ZoomTransform {
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 export const zoomTransitionDuration = (zoom: Pick<ZoomKeyframe, "duration">) =>
-  Math.max(0, Math.min(0.45, zoom.duration / 3));
+  Math.max(0, Math.min(0.85, zoom.duration * 0.4));
 
 export const easeAmount = (value: number, easing: ZoomKeyframe["easing"]) => {
   const progress = clamp(value, 0, 1);
   if (easing === "linear") return progress;
-  return progress * progress * (3 - 2 * progress);
+  return progress * progress * progress * (progress * (progress * 6 - 15) + 10);
 };
 
 export const zoomAmountAtTime = (zoom: ZoomKeyframe, time: number) => {

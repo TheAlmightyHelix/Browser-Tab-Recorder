@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 import { activeZoomTransformAtTime } from "../lib/zoomInterpolation";
 
@@ -39,11 +39,13 @@ export const PreviewStage = () => {
       }
     : { scale: 1, x: 0, y: 0 };
 
-  const videoStyle = {
+  const videoStyle: CSSProperties = {
     borderRadius: `${project.style.borderRadius}px`,
     boxShadow: `0 ${Math.round(project.style.shadow / 2)}px ${project.style.shadow}px rgba(0,0,0,.38)`,
     transform: `matrix(${activeTransform.scale}, 0, 0, ${activeTransform.scale}, ${activeTransform.x}, ${activeTransform.y})`,
-    transformOrigin: "0 0"
+    transformOrigin: "0 0",
+    willChange: "transform",
+    backfaceVisibility: "hidden"
   };
   const selectedMarker = selectedZoom
     ? {
@@ -151,7 +153,7 @@ export const PreviewStage = () => {
               >
                 <video
                   ref={videoRef}
-                  className="max-h-full max-w-full transition-transform duration-500"
+                  className="max-h-full max-w-full"
                   src={mediaUrl}
                   style={videoStyle}
                   onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
