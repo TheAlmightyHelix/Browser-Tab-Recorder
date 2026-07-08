@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { createDefaultProject } from "../src/lib/defaultProject";
 import { buildFfmpegArgs, buildRenderSlices, buildZoomCropFilter, ffmpegHasFilter, writeSubtitleFile } from "./render";
@@ -87,5 +88,34 @@ describe("render helpers", () => {
 
     expect(subtitlePath).toBeTruthy();
     expect(fs.readFileSync(subtitlePath!, "utf8")).toContain("Line one\\NLine two");
+  });
+
+  it("uses actual input streams instead of stale project audio metadata", () => {
+    const ffmpeg = spawnSync("ffmpeg", ["-version"], { encoding: "utf8" });
+    if (ffmpeg.status !== 0) return;
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "render-test-"));
+    const inputPath = path.join(dir, "video-only.mp4");
+    const outputPath = path.join(dir, "out.mp4");
+    const fixture = spawnSync(
+      "ffmpeg",
+      ["-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=1", "-pix_fmt", "yuv420p", inputPath],
+      { encoding: "utf8" }
+    );
+    expect(fixture.status, fixture.stderr).toBe(0);
+
+    const project = {
+      ...createDefaultProject(),
+      media: { ...createDefaultProject().media, duration: 4, hasAudio: true },
+      zoomKeyframes: [{ id: "zoom", time: 0.2, duration: 0.5, x: 50, y: 50, scale: 2, easing: "ease" as const }]
+    };
+
+    const args = buildFfmpegArgs(inputPath, outputPath, project, dir).join(" ");
+
+    expect(args).not.toContain("[0:a]");
+    expect(args).not.toContain("[abase]");
+    expect(args).not.toContain("-c:a");
+    expect(args).toContain("concat=n=3:v=1:a=0");
+    expect(args).toContain("trim=start=0.7:end=1");
   });
 });

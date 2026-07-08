@@ -92,6 +92,39 @@ interface RenderSlice {
   zoom: TimelineZoom | null;
 }
 
+interface InputMediaProbe {
+  duration: number | null;
+  hasAudio: boolean;
+  hasVideo: boolean;
+}
+
+export const probeInputMedia = (inputPath: string): InputMediaProbe | null => {
+  if (!fs.existsSync(inputPath)) return null;
+
+  const result = spawnSync(
+    "ffprobe",
+    ["-v", "error", "-print_format", "json", "-show_entries", "format=duration:stream=codec_type", inputPath],
+    { encoding: "utf8" }
+  );
+  if (result.status !== 0) return null;
+
+  try {
+    const data = JSON.parse(result.stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{ codec_type?: string }>;
+    };
+    const duration = Number(data.format?.duration);
+    const streams = data.streams ?? [];
+    return {
+      duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+      hasAudio: streams.some((stream) => stream.codec_type === "audio"),
+      hasVideo: streams.some((stream) => stream.codec_type === "video")
+    };
+  } catch {
+    return null;
+  }
+};
+
 export const buildZoomCropFilter = (zoom: TimelineZoom) => {
   if (zoom.disabled || zoom.duration <= 0 || zoom.scale <= 1) return null;
 
@@ -133,8 +166,8 @@ const selectedZoomForSlice = (zooms: TimelineZoom[], start: number, end: number)
   );
 };
 
-export const buildRenderSlices = (project: Project): RenderSlice[] => {
-  const duration = Math.max(0, finiteNumber(project.media.duration, 0));
+export const buildRenderSlices = (project: Project, durationOverride?: number | null): RenderSlice[] => {
+  const duration = Math.max(0, finiteNumber(durationOverride ?? project.media.duration, 0));
   const segments =
     project.segments.length > 0
       ? project.segments
@@ -192,19 +225,41 @@ ${body}
 };
 
 export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: Project, renderDir: string) => {
-  const { width, height } = sizeFor(project.exportSettings.resolution, project.style.aspectRatio);
-  const subtitlePath = writeSubtitleFile(project, renderDir);
+  const inputMedia = probeInputMedia(inputPath);
+  if (inputMedia && !inputMedia.hasVideo) {
+    throw new Error("The selected source file does not contain a video stream.");
+  }
+
+  const effectiveDuration =
+    inputMedia?.duration && project.media.duration > 0
+      ? Math.min(project.media.duration, inputMedia.duration)
+      : inputMedia?.duration ?? project.media.duration;
+  const hasAudio = inputMedia ? inputMedia.hasAudio : project.media.hasAudio;
+  const renderProject = {
+    ...project,
+    media: {
+      ...project.media,
+      duration: effectiveDuration,
+      hasAudio
+    }
+  };
+
+  const { width, height } = sizeFor(renderProject.exportSettings.resolution, renderProject.style.aspectRatio);
+  const subtitlePath = writeSubtitleFile(renderProject, renderDir);
   const canBurnSubtitles = Boolean(subtitlePath && ffmpegHasFilter("subtitles"));
   const shouldMuxSoftSubtitles = Boolean(subtitlePath && !canBurnSubtitles);
-  const bg = project.style.background.replace("#", "0x");
-  const padding = Math.max(0, Math.round(project.style.padding));
+  const bg = renderProject.style.background.replace("#", "0x");
+  const padding = Math.max(0, Math.round(renderProject.style.padding));
   const scaleWidth = Math.max(32, width - padding * 2);
   const scaleHeight = Math.max(32, height - padding * 2);
-  const slices = buildRenderSlices(project);
+  const slices = buildRenderSlices(renderProject, effectiveDuration);
+  if (slices.length === 0) {
+    throw new Error("No exportable video range exists. Check the clip ranges against the source recording duration.");
+  }
   const sliceOutputFilters = [
     `scale=${scaleWidth}:${scaleHeight}:force_original_aspect_ratio=decrease`,
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:${bg}`,
-    `fps=${project.exportSettings.fps}`
+    `fps=${renderProject.exportSettings.fps}`
   ];
 
   const finalVideoFilters = subtitlePath && canBurnSubtitles ? [buildSubtitleFilter(subtitlePath)] : ["null"];
@@ -222,7 +277,7 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
     ];
     filterParts.push(`[0:v]${sourceVideoFilters.join(",")}[v${index}]`);
 
-    if (project.media.hasAudio) {
+    if (renderProject.media.hasAudio) {
       filterParts.push(
         `[0:a]atrim=start=${ffTime(slice.start)}:end=${ffTime(slice.end)},asetpts=PTS-STARTPTS,${atempoChain(speed)}[a${index}]`
       );
@@ -231,16 +286,16 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
 
   if (slices.length > 1) {
     const concatInputs = slices
-      .map((_slice, index) => (project.media.hasAudio ? `[v${index}][a${index}]` : `[v${index}]`))
+      .map((_slice, index) => (renderProject.media.hasAudio ? `[v${index}][a${index}]` : `[v${index}]`))
       .join("");
     filterParts.push(
       `${concatInputs}concat=n=${slices.length}:v=1:a=${
-        project.media.hasAudio ? 1 : 0
-      }${project.media.hasAudio ? "[vbase][abase]" : "[vbase]"}`
+        renderProject.media.hasAudio ? 1 : 0
+      }${renderProject.media.hasAudio ? "[vbase][abase]" : "[vbase]"}`
     );
   } else {
     filterParts.push(`[v0]null[vbase]`);
-    if (project.media.hasAudio) filterParts.push(`[a0]anull[abase]`);
+    if (renderProject.media.hasAudio) filterParts.push(`[a0]anull[abase]`);
   }
 
   filterParts.push(`[vbase]${finalVideoFilters.join(",")}[vout]`);
@@ -255,23 +310,26 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
     "-map",
     "[vout]",
     "-c:v",
-    project.exportSettings.format === "webm" ? "libvpx-vp9" : "libx264",
+    renderProject.exportSettings.format === "webm" ? "libvpx-vp9" : "libx264",
     "-crf",
-    crfFor(project.exportSettings.quality),
+    crfFor(renderProject.exportSettings.quality),
     "-preset",
     "veryfast",
     "-r",
-    String(project.exportSettings.fps)
+    String(renderProject.exportSettings.fps)
   );
 
-  if (project.media.hasAudio) args.push("-map", "[abase]");
+  if (renderProject.media.hasAudio) args.push("-map", "[abase]");
   if (subtitlePath && shouldMuxSoftSubtitles) args.push("-map", "1:0");
 
-  if (project.exportSettings.format === "webm") {
-    args.push("-b:v", "0", "-c:a", "libopus");
+  if (renderProject.exportSettings.format === "webm") {
+    args.push("-b:v", "0");
+    if (renderProject.media.hasAudio) args.push("-c:a", "libopus");
     if (subtitlePath && shouldMuxSoftSubtitles) args.push("-c:s", "webvtt");
   } else {
-    args.push("-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart");
+    args.push("-pix_fmt", "yuv420p");
+    if (renderProject.media.hasAudio) args.push("-c:a", "aac");
+    args.push("-movflags", "+faststart");
     if (subtitlePath && shouldMuxSoftSubtitles) args.push("-c:s", "mov_text");
   }
 
@@ -279,8 +337,27 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   return args;
 };
 
+const usefulFfmpegError = (stderr: string) => {
+  const lines = stderr
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const important = lines.filter((line) =>
+    /error|invalid|failed|matches no streams|does not contain|cannot|could not|nothing was written/i.test(line)
+  );
+  return (important.length ? important : lines).slice(-10).join(" ");
+};
+
 export const startRender = (job: RenderJob, project: Project, renderDir: string) => {
-  const args = buildFfmpegArgs(job.inputPath, job.outputPath, project, renderDir);
+  let args: string[];
+  try {
+    args = buildFfmpegArgs(job.inputPath, job.outputPath, project, renderDir);
+  } catch (error) {
+    job.status = "failed";
+    job.error = error instanceof Error ? error.message : "Failed to prepare the FFmpeg export command.";
+    return;
+  }
+
   job.status = "rendering";
   job.progress = 5;
   const child = spawn("ffmpeg", args);
@@ -289,7 +366,7 @@ export const startRender = (job: RenderJob, project: Project, renderDir: string)
 
   child.stderr.on("data", (chunk) => {
     const text = chunk.toString();
-    stderrTail = `${stderrTail}${text}`.slice(-1800);
+    stderrTail = `${stderrTail}${text}`.slice(-8000);
     const timeMatch = text.match(/time=(\d+):(\d+):(\d+\.\d+)/);
     if (timeMatch && project.media.duration) {
       const seconds = Number(timeMatch[1]) * 3600 + Number(timeMatch[2]) * 60 + Number(timeMatch[3]);
@@ -311,12 +388,7 @@ export const startRender = (job: RenderJob, project: Project, renderDir: string)
       job.progress = 100;
     } else {
       job.status = "failed";
-      const detail = stderrTail
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .slice(-5)
-        .join(" ");
+      const detail = usefulFfmpegError(stderrTail);
       job.error ??= `FFmpeg exited with code ${code}.${detail ? ` ${detail}` : " Confirm ffmpeg is installed and the source video is readable."}`;
     }
   });
