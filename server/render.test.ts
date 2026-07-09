@@ -76,8 +76,8 @@ describe("render helpers", () => {
     expect(args).toMatch(/crop=w='iw\/1\.\d+'/);
     expect(args).toContain("crop=w='iw/2.000000'");
     expect(args).toContain("setsar=1");
-    expect(args.match(/fps=30/g)).toHaveLength(1);
-    expect(args.indexOf("fps=30")).toBeGreaterThan(args.indexOf("concat=n="));
+    expect(args.match(/fps=30/g)!.length).toBeGreaterThan(1);
+    expect(args.indexOf("setpts=N/(30*TB)")).toBeGreaterThan(args.indexOf("concat=n="));
     expect(args.indexOf("crop=")).toBeGreaterThan(-1);
     expect(args.indexOf("crop=")).toBeGreaterThan(args.indexOf("trim=start=2:end=2.033333"));
     expect(args).toMatch(/concat=n=\d+:v=1:a=0/);
