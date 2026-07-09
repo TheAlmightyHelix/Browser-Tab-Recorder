@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createDefaultProject } from "../src/lib/defaultProject";
-import { app, jobs } from "./index";
+import { app, filenameForProject, jobs } from "./index";
 
 const hasFfmpeg = () => spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).status === 0;
 
@@ -64,6 +64,18 @@ const waitForRender = async (jobId: string) => {
 };
 
 describe("render API integration", () => {
+  it("builds safe download filenames from project names", () => {
+    expect(
+      filenameForProject({
+        ...createDefaultProject(),
+        name: ' Demo: launch / cut? ',
+        exportSettings: { ...createDefaultProject().exportSettings, format: "webm" }
+      })
+    ).toBe("Demo launch cut.webm");
+
+    expect(filenameForProject({ ...createDefaultProject(), name: "   " })).toBe("Untitled recording.mp4");
+  });
+
   it("exports a realistic recorded project with clips, speed, zooms, captions, and audio", async () => {
     if (!hasFfmpeg()) return;
 
@@ -111,7 +123,8 @@ describe("render API integration", () => {
     const complete = await waitForRender(createResponse.body.jobId);
     expect(complete.progress).toBe(100);
 
-    await request(app).get(`/api/render/${createResponse.body.jobId}/download`).expect(200);
+    const downloadResponse = await request(app).get(`/api/render/${createResponse.body.jobId}/download`).expect(200);
+    expect(downloadResponse.headers["content-disposition"]).toContain('filename="Integration export.mp4"');
 
     const job = jobs.get(createResponse.body.jobId);
     expect(job?.outputPath).toBeTruthy();

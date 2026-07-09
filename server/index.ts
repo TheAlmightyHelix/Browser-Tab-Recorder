@@ -17,6 +17,18 @@ const upload = multer({ dest: uploadDir });
 export const jobs = new Map<string, RenderJob>();
 export const app = express();
 
+export const filenameForProject = (project: Project) => {
+  const extension = project.exportSettings.format === "webm" ? "webm" : "mp4";
+  const baseName = project.name
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "")
+    .replace(/\s+/g, " ")
+    .slice(0, 120)
+    .trim();
+
+  return `${baseName || "Untitled recording"}.${extension}`;
+};
+
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
 
@@ -47,12 +59,14 @@ app.post("/api/render", upload.single("media"), (req, res) => {
   const renderDir = path.join(renderRoot, jobId);
   fs.mkdirSync(renderDir, { recursive: true });
   const outputPath = path.join(renderDir, `export.${extension}`);
+  const downloadName = filenameForProject(project);
   const job: RenderJob = {
     jobId,
     status: "queued",
     progress: 0,
     inputPath: req.file.path,
-    outputPath
+    outputPath,
+    downloadName
   };
 
   jobs.set(jobId, job);
@@ -84,7 +98,7 @@ app.get("/api/render/:jobId/download", (req, res) => {
     res.status(409).send("Render is not complete.");
     return;
   }
-  res.download(job.outputPath);
+  res.download(job.outputPath, job.downloadName);
 });
 
 if (process.env.NODE_ENV !== "test") {

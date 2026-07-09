@@ -1,4 +1,4 @@
-import { MonitorUp, Pause, Play, Square, Video, VideoOff } from "lucide-react";
+import { MonitorUp, Pause, Play, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createId } from "../lib/defaultProject";
 import { useEditorStore } from "../store/editorStore";
@@ -190,9 +190,6 @@ export const RecorderPanel = () => {
             </button>
           </>
         )}
-        <IconButton label={includeWebcam ? "Webcam enabled" : "Webcam disabled"} active={includeWebcam}>
-          {includeWebcam ? <Video size={16} /> : <VideoOff size={16} />}
-        </IconButton>
       </div>
 
       {error && <p className="mt-3 rounded-md border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-200">{error}</p>}

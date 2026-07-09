@@ -12,6 +12,7 @@ export interface RenderJob {
   progress: number;
   inputPath: string;
   outputPath: string;
+  downloadName: string;
   error?: string;
   process?: ChildProcessWithoutNullStreams;
 }

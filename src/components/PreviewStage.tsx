@@ -1,6 +1,8 @@
+import { Redo2, Undo2 } from "lucide-react";
 import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 import { activeZoomTransformAtTime } from "../lib/zoomInterpolation";
+import { IconButton } from "./IconButton";
 
 const aspectClass: Record<string, string> = {
   "16:9": "aspect-video",
@@ -18,7 +20,12 @@ export const PreviewStage = () => {
     mediaUrl,
     currentTime,
     isPlaying,
+    projectSavedAt,
     selectedZoomId,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
     setCurrentTime,
     setPlaying,
     setMediaDuration,
@@ -59,6 +66,7 @@ export const PreviewStage = () => {
             : `${selectedZoom.y}%`
       }
     : null;
+  const projectTitle = project.name.trim() || "Untitled recording";
 
   useEffect(() => {
     const video = videoRef.current;
@@ -115,10 +123,18 @@ export const PreviewStage = () => {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-ink">
-      <div className="flex h-12 items-center border-b border-line px-4">
-        <div>
-          <h1 className="text-sm font-semibold text-mist">Product Recording App</h1>
-          <p className="text-xs text-mist/45">{project.name}</p>
+      <div className="flex h-12 items-center justify-between gap-4 border-b border-line px-4">
+        <div className="min-w-0">
+          <h1 className="text-lg font-semibold text-mist">{projectTitle}</h1>
+          <p className="text-[11px] text-mist/40">{projectSavedAt ? "Autosaved" : "Autosave on"}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <IconButton label="Undo" disabled={!canUndo} onClick={undo}>
+            <Undo2 size={16} />
+          </IconButton>
+          <IconButton label="Redo" disabled={!canRedo} onClick={redo}>
+            <Redo2 size={16} />
+          </IconButton>
         </div>
       </div>
 

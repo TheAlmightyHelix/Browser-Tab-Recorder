@@ -1,4 +1,4 @@
-import { ChevronDown, Download, Save, Scissors, Trash2 } from "lucide-react";
+import { ChevronDown, Download, Scissors, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 import { Field, Input, Select } from "./Field";
@@ -65,6 +65,26 @@ const CollapsibleSection = ({
   </section>
 );
 
+const RenderStatusPanel = ({ job }: { job: RenderJob }) => (
+  <div className="border-t border-line bg-panel p-4 shadow-[0_-16px_30px_rgba(0,0,0,0.22)]" role="status" aria-live="polite">
+    <div className="rounded-md border border-line bg-ink p-3 text-xs text-mist/65">
+      <div className="mb-2 flex justify-between">
+        <span>{job.status}</span>
+        <span>{Math.round(job.progress)}%</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded bg-rail">
+        <div className="h-full bg-accent" style={{ width: `${job.progress}%` }} />
+      </div>
+      {job.status === "complete" && (
+        <a className="mt-3 block text-accent" href={`/api/render/${job.jobId}/download`}>
+          Download file
+        </a>
+      )}
+      {job.error && <p className="mt-2 text-red-300">{job.error}</p>}
+    </div>
+  </div>
+);
+
 export const InspectorPanel = () => {
   const {
     project,
@@ -83,7 +103,6 @@ export const InspectorPanel = () => {
     deleteZoom,
     updateCaption,
     deleteCaption,
-    save
   } = useEditorStore();
   const [job, setJob] = useState<RenderJob | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -174,75 +193,65 @@ export const InspectorPanel = () => {
   };
 
   return (
-    <aside className="w-80 shrink-0 overflow-y-auto border-l border-line bg-panel">
-      <CollapsibleSection
-        id="project"
-        title="Project"
-        summary={project.name}
-        open={openSections.project}
-        onToggle={toggleSection}
-        actions={
-          <button
-            className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-line bg-rail px-3 text-xs font-medium text-mist transition hover:border-mist/35"
-            type="button"
-            onClick={() => void save()}
-            title="Save project metadata locally in this browser."
-          >
-            <Save size={15} />
-            Save project
-          </button>
-        }
-      >
-        <Field label="Name">
-          <Input value={project.name} onChange={(event) => setProjectName(event.target.value)} />
-        </Field>
-      </CollapsibleSection>
+    <aside className="flex w-80 shrink-0 flex-col border-l border-line bg-panel">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <CollapsibleSection
+          id="project"
+          title="Project"
+          summary={project.name}
+          open={openSections.project}
+          onToggle={toggleSection}
+        >
+          <Field label="Name">
+            <Input value={project.name} onChange={(event) => setProjectName(event.target.value)} />
+          </Field>
+        </CollapsibleSection>
 
-      <CollapsibleSection
-        id="frame"
-        title="Frame"
-        summary={`${project.style.aspectRatio}, ${project.style.padding}px padding`}
-        open={openSections.frame}
-        onToggle={toggleSection}
-      >
-        <div className={compactGrid}>
-          <Field label="Aspect">
-            <Select
-              value={project.style.aspectRatio}
-              onChange={(event) => updateStyle({ aspectRatio: event.target.value as typeof project.style.aspectRatio })}
-            >
-              <option value="16:9">16:9</option>
-              <option value="9:16">9:16</option>
-              <option value="1:1">1:1</option>
-              <option value="4:3">4:3</option>
-            </Select>
-          </Field>
-          <Field label="Background">
-            <Input type="color" value={project.style.background} onChange={(event) => updateStyle({ background: event.target.value })} />
-          </Field>
-          <Field label="Padding">
-            <Input type="number" value={project.style.padding} onChange={(event) => updateStyle({ padding: Number(event.target.value) })} />
-          </Field>
-          <Field label="Radius">
-            <Input
-              type="number"
-              value={project.style.borderRadius}
-              onChange={(event) => updateStyle({ borderRadius: Number(event.target.value) })}
-            />
-          </Field>
-          <Field label="Shadow">
-            <Input type="number" value={project.style.shadow} onChange={(event) => updateStyle({ shadow: Number(event.target.value) })} />
-          </Field>
-          <Field label="Cursor">
-            <Input
-              type="number"
-              step={0.1}
-              value={project.style.cursorSize}
-              onChange={(event) => updateStyle({ cursorSize: Number(event.target.value) })}
-            />
-          </Field>
-        </div>
-      </CollapsibleSection>
+        <CollapsibleSection
+          id="frame"
+          title="Frame"
+          summary={`${project.style.aspectRatio}, ${project.style.padding}px padding`}
+          open={openSections.frame}
+          onToggle={toggleSection}
+        >
+          <div className={compactGrid}>
+            <Field label="Aspect">
+              <Select
+                value={project.style.aspectRatio}
+                onChange={(event) => updateStyle({ aspectRatio: event.target.value as typeof project.style.aspectRatio })}
+              >
+                <option value="16:9">16:9</option>
+                <option value="9:16">9:16</option>
+                <option value="1:1">1:1</option>
+                <option value="4:3">4:3</option>
+              </Select>
+            </Field>
+            <Field label="Background">
+              <Input type="color" value={project.style.background} onChange={(event) => updateStyle({ background: event.target.value })} />
+            </Field>
+            <Field label="Padding">
+              <Input type="number" value={project.style.padding} onChange={(event) => updateStyle({ padding: Number(event.target.value) })} />
+            </Field>
+            <Field label="Radius">
+              <Input
+                type="number"
+                value={project.style.borderRadius}
+                onChange={(event) => updateStyle({ borderRadius: Number(event.target.value) })}
+              />
+            </Field>
+            <Field label="Shadow">
+              <Input type="number" value={project.style.shadow} onChange={(event) => updateStyle({ shadow: Number(event.target.value) })} />
+            </Field>
+            <Field label="Cursor">
+              <Input
+                type="number"
+                step={0.1}
+                value={project.style.cursorSize}
+                onChange={(event) => updateStyle({ cursorSize: Number(event.target.value) })}
+              />
+            </Field>
+          </div>
+        </CollapsibleSection>
 
       <CollapsibleSection
         id="webcam"
@@ -520,25 +529,10 @@ export const InspectorPanel = () => {
               : "Render export"}
         </button>
         {!mediaBlob && <p className="text-xs text-mist/45">Record or load media before rendering an export.</p>}
-        {job && (
-          <div className="rounded-md border border-line bg-ink p-3 text-xs text-mist/65">
-            <div className="mb-2 flex justify-between">
-              <span>{job.status}</span>
-              <span>{Math.round(job.progress)}%</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded bg-rail">
-              <div className="h-full bg-accent" style={{ width: `${job.progress}%` }} />
-            </div>
-            {job.status === "complete" && (
-              <a className="mt-3 block text-accent" href={`/api/render/${job.jobId}/download`}>
-                Download file
-              </a>
-            )}
-            {job.error && <p className="mt-2 text-red-300">{job.error}</p>}
-          </div>
-        )}
         {exportError && <p className="rounded-md border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-200">{exportError}</p>}
       </CollapsibleSection>
+      </div>
+      {job && <RenderStatusPanel job={job} />}
     </aside>
   );
 };
