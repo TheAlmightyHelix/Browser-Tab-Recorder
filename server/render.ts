@@ -299,11 +299,13 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   const sliceOutputFilters = [
     `scale=${scaleWidth}:${scaleHeight}:force_original_aspect_ratio=decrease`,
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:${bg}`,
-    "setsar=1",
-    `fps=${renderProject.exportSettings.fps}`
+    "setsar=1"
   ];
 
-  const finalVideoFilters = subtitlePath && canBurnSubtitles ? [buildSubtitleFilter(subtitlePath)] : ["null"];
+  const finalVideoFilters = [
+    `fps=${renderProject.exportSettings.fps}`,
+    ...(subtitlePath && canBurnSubtitles ? [buildSubtitleFilter(subtitlePath)] : [])
+  ];
 
   const filterParts: string[] = [];
 
