@@ -17,6 +17,9 @@ const formatTick = (seconds: number) => {
   return `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
 };
 
+const timelineActionButtonClass =
+  "h-9 rounded-md border border-line bg-rail px-3 text-xs text-mist transition hover:border-mist/35 hover:bg-line";
+
 export const Timeline = () => {
   const {
     project,
@@ -112,6 +115,15 @@ export const Timeline = () => {
     setCurrentTime(time);
     addZoom(time);
   };
+
+  const addCaptionFromTrack = (clientX: number) => {
+    if (!duration) return;
+    const time = timeFromClientX(clientX);
+    setCurrentTime(time);
+    addCaption(time);
+  };
+
+  const captionLabel = (caption: CaptionCue) => caption.text.trim() || "New caption";
 
   const beginRangeMove = ({
     start,
@@ -276,31 +288,31 @@ export const Timeline = () => {
             </IconButton>
           )}
           {duration > 0 && (
-          <div className="flex overflow-hidden rounded-md border border-line bg-rail">
-            <button
-              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5"
-              onClick={() => addSegment(currentTime, Math.min(duration, currentTime + 3))}
-              title="Add a non-overlapping video clip from the current playhead."
-            >
-              + Clip
-            </button>
-            <button
-              id="timeline-add-zoom"
-              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5"
-              onClick={() => addZoom(currentTime)}
-              title="Add a zoom block at the current playhead."
-            >
-              + Zoom
-            </button>
-            <button
-              id="timeline-add-caption"
-              className="h-8 px-3 text-xs text-mist transition hover:bg-mist/5"
-              onClick={() => addCaption(currentTime)}
-              title="Add a caption range at the current playhead."
-            >
-              + Caption
-            </button>
-          </div>
+            <div className="flex items-center gap-2">
+              <button
+                className={timelineActionButtonClass}
+                onClick={() => addSegment(currentTime, Math.min(duration, currentTime + 3))}
+                title="Add a non-overlapping video clip from the current playhead."
+              >
+                + Clip
+              </button>
+              <button
+                id="timeline-add-zoom"
+                className={timelineActionButtonClass}
+                onClick={() => addZoom(currentTime)}
+                title="Add a zoom block at the current playhead."
+              >
+                + Zoom
+              </button>
+              <button
+                id="timeline-add-caption"
+                className={timelineActionButtonClass}
+                onClick={() => addCaption(currentTime)}
+                title="Add a caption range at the current playhead."
+              >
+                + Caption
+              </button>
+            </div>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -451,7 +463,11 @@ export const Timeline = () => {
               </button>
             ))}
           </div>
-          <div className="relative h-8 rounded bg-rail/70" title="Caption ranges">
+          <div
+            className="relative h-8 cursor-pointer rounded bg-rail/70"
+            title="Click to add a caption. Drag block edges to adjust duration. Right-click a caption to remove it."
+            onClick={(event) => addCaptionFromTrack(event.clientX)}
+          >
             {project.captions.map((caption) => (
               <button
                 key={caption.id}
@@ -472,9 +488,9 @@ export const Timeline = () => {
                   event.stopPropagation();
                   deleteCaption(caption.id);
                 }}
-                title={`${caption.text}. Drag to move, drag edges to resize, right-click to delete.`}
+                title={`${captionLabel(caption)}. Drag to move, drag edges to resize, right-click to delete.`}
               >
-                Caption
+                <span className="block truncate">{captionLabel(caption)}</span>
                 <span
                   className="absolute inset-y-0 left-0 w-2 cursor-ew-resize rounded-l bg-black/20"
                   aria-label="Resize caption start"
