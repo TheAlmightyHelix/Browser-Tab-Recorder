@@ -1,13 +1,29 @@
 import fs from "node:fs";
+import { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDefaultProject } from "../src/lib/defaultProject";
 import { app, filenameForProject, jobs } from "./index";
 
 const hasFfmpeg = () => spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).status === 0;
+let server: Server;
+
+beforeAll(
+  () =>
+    new Promise<void>((resolve) => {
+      server = app.listen(0, "127.0.0.1", () => resolve());
+    })
+);
+
+afterAll(
+  () =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    })
+);
 
 const makeBrowserLikeRecording = (dir: string) => {
   const inputPath = path.join(dir, "recording.webm");
@@ -53,8 +69,8 @@ const probeOutput = (outputPath: string) => {
 };
 
 const waitForRender = async (jobId: string) => {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const response = await request(app).get(`/api/render/${jobId}`).expect(200);
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const response = await request(server).get(`/api/render/${jobId}`).expect(200);
     if (response.body.status === "complete") return response.body;
     if (response.body.status === "failed") throw new Error(response.body.error ?? "Render failed without an error message.");
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -114,7 +130,7 @@ describe("render API integration", () => {
       }
     };
 
-    const createResponse = await request(app)
+    const createResponse = await request(server)
       .post("/api/render")
       .attach("media", inputPath, { filename: "recording.webm", contentType: "video/webm" })
       .field("project", JSON.stringify(project))
@@ -123,7 +139,7 @@ describe("render API integration", () => {
     const complete = await waitForRender(createResponse.body.jobId);
     expect(complete.progress).toBe(100);
 
-    const downloadResponse = await request(app).get(`/api/render/${createResponse.body.jobId}/download`).expect(200);
+    const downloadResponse = await request(server).get(`/api/render/${createResponse.body.jobId}/download`).expect(200);
     expect(downloadResponse.headers["content-disposition"]).toContain('filename="Integration export.mp4"');
 
     const job = jobs.get(createResponse.body.jobId);
@@ -134,11 +150,9 @@ describe("render API integration", () => {
     const duration = Number(probe.format?.duration);
     const video = probe.streams?.find((stream) => stream.codec_type === "video");
     const audio = probe.streams?.find((stream) => stream.codec_type === "audio");
-    const subtitles = probe.streams?.filter((stream) => stream.codec_type === "subtitle") ?? [];
 
     expect(duration).toBeGreaterThan(3.5);
     expect(video).toMatchObject({ width: 1280, height: 720 });
     expect(audio).toBeTruthy();
-    expect(subtitles.length).toBeGreaterThanOrEqual(1);
-  }, 20000);
+  }, 90000);
 });

@@ -44,7 +44,16 @@ export const saveProject = (project: Project) => transact(PROJECT_STORE, "readwr
 
 export const loadProjects = () => transact<Project[]>(PROJECT_STORE, "readonly", (store) => store.getAll());
 
-export const saveBlob = (id: string, blob: Blob) => transact(BLOB_STORE, "readwrite", (store) => store.put(blob, id));
+export const saveBlob = async (id: string, blob: Blob) => {
+  if (navigator.storage?.estimate) {
+    const estimate = await navigator.storage.estimate();
+    const remaining = (estimate.quota ?? 0) - (estimate.usage ?? 0);
+    if (remaining > 0 && blob.size > remaining * 0.92) {
+      throw new Error("Not enough browser storage remains to save this recording.");
+    }
+  }
+  return transact(BLOB_STORE, "readwrite", (store) => store.put(blob, id));
+};
 
 export const loadBlob = (id: string) => transact<Blob | undefined>(BLOB_STORE, "readonly", (store) => store.get(id));
 

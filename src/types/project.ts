@@ -13,6 +13,23 @@ export interface MediaAsset {
   hasAudio: boolean;
 }
 
+export type SourceAssetRole = "screenVideo" | "systemAudio" | "microphoneAudio" | "cameraVideo";
+
+export interface SourceAsset {
+  role: SourceAssetRole;
+  blobId: string | null;
+  fileName: string | null;
+  mimeType: string | null;
+  duration: number;
+  width?: number;
+  height?: number;
+  sampleRate?: number;
+  startOffset: number;
+  hasAudio?: boolean;
+}
+
+export type ProjectAssets = Partial<Record<SourceAssetRole, SourceAsset>>;
+
 export interface Segment {
   id: string;
   start: number;
@@ -46,6 +63,12 @@ export interface ProjectStyle {
   borderRadius: number;
   shadow: number;
   cursorSize: number;
+  cameraOverlay: {
+    corner: WebcamCorner;
+    size: number;
+    borderRadius: number;
+    shadow: number;
+  };
   webcam: {
     enabled: boolean;
     corner: WebcamCorner;
@@ -53,8 +76,9 @@ export interface ProjectStyle {
   };
 }
 
-export type ProjectStylePatch = Omit<Partial<ProjectStyle>, "webcam"> & {
+export type ProjectStylePatch = Omit<Partial<ProjectStyle>, "webcam" | "cameraOverlay"> & {
   webcam?: Partial<ProjectStyle["webcam"]>;
+  cameraOverlay?: Partial<ProjectStyle["cameraOverlay"]>;
 };
 
 export interface ExportSettings {
@@ -69,6 +93,7 @@ export interface Project {
   name: string;
   updatedAt: string;
   media: MediaAsset;
+  assets: ProjectAssets;
   segments: Segment[];
   zoomKeyframes: ZoomKeyframe[];
   captions: CaptionCue[];

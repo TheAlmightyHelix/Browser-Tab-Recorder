@@ -15,16 +15,21 @@ export const RecorderPanel = () => {
   const setRecording = useEditorStore((state) => state.setRecording);
   const [recorderState, setRecorderState] = useState<RecorderState>("idle");
   const [includeMic, setIncludeMic] = useState(true);
-  const [includeWebcam, setIncludeWebcam] = useState(false);
+  const [includeCamera, setIncludeCamera] = useState(false);
   const [countdown, setCountdown] = useState(3);
   const [error, setError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const cameraRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const screenTrackSettingsRef = useRef<MediaTrackSettings | null>(null);
+  const cameraTrackSettingsRef = useRef<MediaTrackSettings | null>(null);
   const startedAtRef = useRef<number>(0);
 
   useEffect(
     () => () => {
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
     },
     []
   );
@@ -37,15 +42,18 @@ export const RecorderPanel = () => {
         audio: true
       });
       const tracks = [...displayStream.getTracks()];
+      const screenVideoTrack = displayStream.getVideoTracks()[0];
+      screenTrackSettingsRef.current = screenVideoTrack?.getSettings() ?? null;
 
       if (includeMic) {
         const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         tracks.push(...micStream.getAudioTracks());
       }
 
-      if (includeWebcam) {
-        const webcamStream = await navigator.mediaDevices.getUserMedia({ video: true });
-        tracks.push(...webcamStream.getVideoTracks());
+      if (includeCamera) {
+        const cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        cameraStreamRef.current = cameraStream;
+        cameraTrackSettingsRef.current = cameraStream.getVideoTracks()[0]?.getSettings() ?? null;
       }
 
       streamRef.current = new MediaStream(tracks);
@@ -57,46 +65,83 @@ export const RecorderPanel = () => {
     }
   };
 
+  const startBlobRecorder = (stream: MediaStream) => {
+    const chunks: Blob[] = [];
+    const mimeType = pickRecorderMimeType();
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const done = new Promise<Blob>((resolve, reject) => {
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onerror = (event) => reject(new Error(event.error?.message ?? "Recording failed."));
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
+        if (blob.size === 0) reject(new Error("The browser did not produce recording data."));
+        else resolve(blob);
+      };
+    });
+    recorder.start(500);
+    return { recorder, done };
+  };
+
   useEffect(() => {
     if (recorderState !== "countdown") return undefined;
     if (countdown === 0) {
       const stream = streamRef.current;
       if (!stream) return undefined;
-      const chunks: Blob[] = [];
-      const mimeType = pickRecorderMimeType();
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      recorderRef.current = recorder;
+      const screenRecording = startBlobRecorder(stream);
+      const cameraRecording = cameraStreamRef.current ? startBlobRecorder(cameraStreamRef.current) : null;
+      recorderRef.current = screenRecording.recorder;
+      cameraRecorderRef.current = cameraRecording?.recorder ?? null;
       startedAtRef.current = performance.now();
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = async () => {
-        try {
-          const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
-          if (blob.size === 0) throw new Error("The browser did not produce recording data.");
+
+      screenRecording.done
+        .then(async (blob) => {
+          const cameraBlob = cameraRecording ? await cameraRecording.done : null;
           const duration = Math.max(0.1, (performance.now() - startedAtRef.current) / 1000);
-          await setRecording(blob, {
-            duration,
-            fileName: `${createId("recording")}.webm`,
-            mimeType: blob.type,
-            hasAudio: stream.getAudioTracks().length > 0
-          });
-        } catch (stopError) {
+          const screenSettings = screenTrackSettingsRef.current;
+          const cameraSettings = cameraTrackSettingsRef.current;
+          await setRecording(
+            blob,
+            {
+              duration,
+              fileName: `${createId("recording")}.webm`,
+              mimeType: blob.type,
+              width: screenSettings?.width,
+              height: screenSettings?.height,
+              hasAudio: stream.getAudioTracks().length > 0
+            },
+            cameraBlob
+              ? {
+                  blob: cameraBlob,
+                  metadata: {
+                    duration,
+                    fileName: `${createId("camera")}.webm`,
+                    mimeType: cameraBlob.type,
+                    width: cameraSettings?.width,
+                    height: cameraSettings?.height
+                  }
+                }
+              : undefined
+          );
+        })
+        .catch((stopError) => {
           setError(stopError instanceof Error ? stopError.message : "Unable to finalize recording.");
-        } finally {
+        })
+        .finally(() => {
           stream.getTracks().forEach((track) => track.stop());
+          cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
           streamRef.current = null;
+          cameraStreamRef.current = null;
           recorderRef.current = null;
+          cameraRecorderRef.current = null;
           setRecorderState("idle");
-        }
-      };
-      recorder.onerror = (event) => {
-        setError(event.error?.message ?? "Recording failed.");
-        stream.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-        setRecorderState("idle");
-      };
-      recorder.start(500);
+        });
+
+      stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        if (recorderRef.current?.state === "recording" || recorderRef.current?.state === "paused") stop();
+      });
+
       setRecorderState("recording");
       return undefined;
     }
@@ -105,21 +150,28 @@ export const RecorderPanel = () => {
     return () => window.clearTimeout(timer);
   }, [countdown, recorderState, setRecording]);
 
+  const stopActiveRecorder = (recorder: MediaRecorder | null) => {
+    if (recorder?.state === "recording" || recorder?.state === "paused") {
+      if (recorder.state === "recording") recorder.requestData();
+      recorder.stop();
+    }
+  };
+
   const pause = () => {
-    recorderRef.current?.pause();
+    if (recorderRef.current?.state === "recording") recorderRef.current.pause();
+    if (cameraRecorderRef.current?.state === "recording") cameraRecorderRef.current.pause();
     setRecorderState("paused");
   };
 
   const resume = () => {
-    recorderRef.current?.resume();
+    if (recorderRef.current?.state === "paused") recorderRef.current.resume();
+    if (cameraRecorderRef.current?.state === "paused") cameraRecorderRef.current.resume();
     setRecorderState("recording");
   };
 
   const stop = () => {
-    if (recorderRef.current?.state === "recording" || recorderRef.current?.state === "paused") {
-      if (recorderRef.current.state === "recording") recorderRef.current.requestData();
-      recorderRef.current.stop();
-    }
+    stopActiveRecorder(cameraRecorderRef.current);
+    stopActiveRecorder(recorderRef.current);
   };
 
   return (
@@ -138,11 +190,11 @@ export const RecorderPanel = () => {
           <input type="checkbox" checked={includeMic} onChange={(event) => setIncludeMic(event.target.checked)} />
         </label>
         <label className="flex items-center justify-between gap-3 rounded-md border border-line bg-rail px-3 py-2">
-          <span className="text-mist/80">Webcam track</span>
+          <span className="text-mist/80">Camera overlay</span>
           <input
             type="checkbox"
-            checked={includeWebcam}
-            onChange={(event) => setIncludeWebcam(event.target.checked)}
+            checked={includeCamera}
+            onChange={(event) => setIncludeCamera(event.target.checked)}
           />
         </label>
       </div>

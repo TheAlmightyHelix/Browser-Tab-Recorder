@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Project } from "../src/types/project";
 import { ZoomTransform, zoomTransformAtTime, zoomTransitionDuration } from "../src/lib/zoomInterpolation";
+import { renderWithCompositorV2 } from "./renderV2";
 
 export type RenderStatus = "queued" | "rendering" | "complete" | "failed";
 
@@ -11,8 +12,14 @@ export interface RenderJob {
   status: RenderStatus;
   progress: number;
   inputPath: string;
+  cameraInputPath?: string;
   outputPath: string;
   downloadName: string;
+  renderVersion?: "v1-ffmpeg" | "v2-compositor";
+  stage?: string;
+  detail?: string;
+  startedAt?: string;
+  completedAt?: string;
   error?: string;
   process?: ChildProcessWithoutNullStreams;
 }
@@ -395,18 +402,23 @@ const usefulFfmpegError = (stderr: string) => {
   return (important.length ? important : lines).slice(-10).join(" ");
 };
 
-export const startRender = (job: RenderJob, project: Project, renderDir: string) => {
+const startRenderV1 = (job: RenderJob, project: Project, renderDir: string) => {
   let args: string[];
   try {
     args = buildFfmpegArgs(job.inputPath, job.outputPath, project, renderDir);
   } catch (error) {
     job.status = "failed";
     job.error = error instanceof Error ? error.message : "Failed to prepare the FFmpeg export command.";
+    job.completedAt = new Date().toISOString();
     return;
   }
 
   job.status = "rendering";
   job.progress = 5;
+  job.renderVersion = "v1-ffmpeg";
+  job.stage = "filtergraph";
+  job.detail = "Rendering with the legacy FFmpeg filtergraph.";
+  job.startedAt ??= new Date().toISOString();
   const child = spawn("ffmpeg", args);
   job.process = child;
   let stderrTail = "";
@@ -433,10 +445,47 @@ export const startRender = (job: RenderJob, project: Project, renderDir: string)
     if (code === 0) {
       job.status = "complete";
       job.progress = 100;
+      job.stage = "complete";
+      job.detail = "Render complete.";
+      job.completedAt = new Date().toISOString();
     } else {
       job.status = "failed";
       const detail = usefulFfmpegError(stderrTail);
       job.error ??= `FFmpeg exited with code ${code}.${detail ? ` ${detail}` : " Confirm ffmpeg is installed and the source video is readable."}`;
+      job.stage = "failed";
+      job.detail = job.error;
+      job.completedAt = new Date().toISOString();
     }
+  });
+};
+
+export const startRender = (job: RenderJob, project: Project, renderDir: string) => {
+  if (process.env.RENDER_VERSION === "v1-ffmpeg") {
+    startRenderV1(job, project, renderDir);
+    return;
+  }
+
+  void renderWithCompositorV2(job, project, renderDir).catch((error) => {
+    const message = error instanceof Error ? error.message : "Render V2 failed.";
+    if (job.status === "failed") {
+      job.error ??= message;
+      job.stage = "failed";
+      job.detail = job.error;
+      job.completedAt = new Date().toISOString();
+      return;
+    }
+
+    if (process.env.RENDER_DISABLE_V1_FALLBACK === "1") {
+      job.status = "failed";
+      job.error = message;
+      job.stage = "failed";
+      job.detail = message;
+      job.completedAt = new Date().toISOString();
+      return;
+    }
+
+    job.detail = `Render V2 failed: ${message} Falling back to the legacy FFmpeg path.`;
+    job.progress = 0;
+    startRenderV1(job, project, renderDir);
   });
 };

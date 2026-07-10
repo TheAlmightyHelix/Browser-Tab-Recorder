@@ -20,6 +20,8 @@ export const Timeline = () => {
     addSegment,
     addZoom,
     addCaption,
+    beginTimelineEdit,
+    endTimelineEdit,
     updateSegment,
     updateZoom,
     updateCaption,
@@ -99,6 +101,7 @@ export const Timeline = () => {
     event.preventDefault();
     event.stopPropagation();
     select();
+    beginTimelineEdit();
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
     const startPointerTime = timeFromClientX(event.clientX);
@@ -114,6 +117,7 @@ export const Timeline = () => {
 
     const handleMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
     const handleUp = () => {
+      endTimelineEdit();
       target.removeEventListener("pointermove", handleMove);
       target.removeEventListener("pointerup", handleUp);
       target.removeEventListener("pointercancel", handleUp);
@@ -142,6 +146,7 @@ export const Timeline = () => {
     event.preventDefault();
     event.stopPropagation();
     select();
+    beginTimelineEdit();
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
 
@@ -160,6 +165,7 @@ export const Timeline = () => {
 
     const handleMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
     const handleUp = () => {
+      endTimelineEdit();
       target.removeEventListener("pointermove", handleMove);
       target.removeEventListener("pointerup", handleUp);
       target.removeEventListener("pointercancel", handleUp);

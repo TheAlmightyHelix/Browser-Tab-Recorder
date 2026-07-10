@@ -16,6 +16,7 @@ export const createDefaultProject = (): Project => ({
     height: 1080,
     hasAudio: false
   },
+  assets: {},
   segments: [],
   zoomKeyframes: [],
   captions: [],
@@ -26,6 +27,12 @@ export const createDefaultProject = (): Project => ({
     borderRadius: 24,
     shadow: 36,
     cursorSize: 1.25,
+    cameraOverlay: {
+      corner: "bottom-right",
+      size: 22,
+      borderRadius: 999,
+      shadow: 22
+    },
     webcam: {
       enabled: false,
       corner: "bottom-right",

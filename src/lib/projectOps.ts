@@ -70,6 +70,39 @@ export const touch = (project: Project): Project => ({
   updatedAt: new Date().toISOString()
 });
 
+export const migrateProjectAssets = (project: Project): Project => {
+  const assets = project.assets ?? {};
+  const style = {
+    ...project.style,
+    cameraOverlay: project.style.cameraOverlay ?? {
+      corner: project.style.webcam?.corner ?? "bottom-right",
+      size: project.style.webcam?.size ?? 22,
+      borderRadius: 999,
+      shadow: 22
+    }
+  };
+  if (assets.screenVideo || !project.media.blobId) return { ...project, assets, style };
+
+  return {
+    ...project,
+    style,
+    assets: {
+      ...assets,
+      screenVideo: {
+        role: "screenVideo",
+        blobId: project.media.blobId,
+        fileName: project.media.fileName,
+        mimeType: project.media.mimeType,
+        duration: project.media.duration,
+        width: project.media.width,
+        height: project.media.height,
+        startOffset: 0,
+        hasAudio: project.media.hasAudio
+      }
+    }
+  };
+};
+
 export const normalizeSegment = (segment: Segment, duration: number): Segment => {
   const start = clamp(Number(segment.start) || 0, 0, duration);
   const end = clamp(Number(segment.end) || 0, start + MIN_SEGMENT_DURATION, duration || start + MIN_SEGMENT_DURATION);
@@ -118,6 +151,17 @@ export const setMediaDuration = (project: Project, duration: number): Project =>
   return touch({
     ...project,
     media: { ...project.media, duration: normalizedDuration },
+    assets: {
+      ...(project.assets ?? {}),
+      ...(project.assets?.screenVideo
+        ? {
+            screenVideo: {
+              ...project.assets.screenVideo,
+              duration: normalizedDuration
+            }
+          }
+        : {})
+    },
     segments: normalizedSegments,
     zoomKeyframes: normalizedZooms
   });
@@ -286,6 +330,15 @@ export const updateStyle = (project: Project, patch: ProjectStylePatch): Project
     style: {
       ...project.style,
       ...patch,
+      cameraOverlay: {
+        ...(project.style.cameraOverlay ?? {
+          corner: project.style.webcam.corner,
+          size: project.style.webcam.size,
+          borderRadius: 999,
+          shadow: 22
+        }),
+        ...patch.cameraOverlay
+      },
       webcam: {
         ...project.style.webcam,
         ...patch.webcam
@@ -314,6 +367,7 @@ export const clearProjectRecording = (project: Project): Project =>
       height: project.media.height,
       hasAudio: false
     },
+    assets: {},
     segments: [],
     zoomKeyframes: [],
     captions: []

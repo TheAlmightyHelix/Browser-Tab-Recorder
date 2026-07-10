@@ -1,4 +1,4 @@
-import { ChevronDown, Download, Scissors, Trash2 } from "lucide-react";
+import { ChevronDown, Download, Scissors, Square, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
 import { Field, Input, Select } from "./Field";
@@ -8,6 +8,11 @@ interface RenderJob {
   jobId: string;
   status: "preparing" | "queued" | "rendering" | "complete" | "failed";
   progress: number;
+  renderVersion?: "v1-ffmpeg" | "v2-compositor";
+  stage?: string;
+  detail?: string;
+  startedAt?: string;
+  completedAt?: string;
   error?: string;
 }
 
@@ -65,16 +70,23 @@ const CollapsibleSection = ({
   </section>
 );
 
-const RenderStatusPanel = ({ job }: { job: RenderJob }) => (
+const RenderStatusPanel = ({ job, onCancel }: { job: RenderJob; onCancel: () => void }) => (
   <div className="border-t border-line bg-panel p-4 shadow-[0_-16px_30px_rgba(0,0,0,0.22)]" role="status" aria-live="polite">
     <div className="rounded-md border border-line bg-ink p-3 text-xs text-mist/65">
-      <div className="mb-2 flex justify-between">
-        <span>{job.status}</span>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <span>{job.stage ?? job.status}</span>
         <span>{Math.round(job.progress)}%</span>
       </div>
+      {job.detail && <p className="mb-2 text-mist/45">{job.detail}</p>}
       <div className="h-1.5 overflow-hidden rounded bg-rail">
         <div className="h-full bg-accent" style={{ width: `${job.progress}%` }} />
       </div>
+      {(job.status === "queued" || job.status === "rendering") && (
+        <button className="mt-3 flex items-center gap-2 text-red-200" type="button" onClick={onCancel}>
+          <Square size={12} />
+          Cancel render
+        </button>
+      )}
       {job.status === "complete" && (
         <a className="mt-3 block text-accent" href={`/api/render/${job.jobId}/download`}>
           Download file
@@ -89,6 +101,7 @@ export const InspectorPanel = () => {
   const {
     project,
     mediaBlob,
+    cameraBlob,
     currentTime,
     selectedSegmentId,
     selectedZoomId,
@@ -135,13 +148,13 @@ export const InspectorPanel = () => {
     setOpenSections({
       project: true,
       frame: true,
-      webcam: project.style.webcam.enabled,
+      webcam: Boolean(cameraBlob),
       clip: false,
       zoom: false,
       captions: false,
       export: Boolean(mediaBlob)
     });
-  }, [mediaBlob, project.style.webcam.enabled, selectedCaptionId, selectedSegmentId, selectedZoomId]);
+  }, [cameraBlob, mediaBlob, selectedCaptionId, selectedSegmentId, selectedZoomId]);
 
   const toggleSection = (id: SectionId) => {
     setOpenSections((current) => ({ ...current, [id]: !current[id] }));
@@ -156,6 +169,9 @@ export const InspectorPanel = () => {
     setJob({ jobId: "pending", status: "preparing", progress: 0 });
     const formData = new FormData();
     formData.append("media", mediaBlob, project.media.fileName ?? "recording.webm");
+    if (cameraBlob) {
+      formData.append("cameraVideo", cameraBlob, project.assets.cameraVideo?.fileName ?? "camera.webm");
+    }
     formData.append("project", JSON.stringify(project));
 
     try {
@@ -190,6 +206,12 @@ export const InspectorPanel = () => {
       setJob({ jobId: "failed", status: "failed", progress: 0, error: message });
       setExportError(message);
     }
+  };
+
+  const cancelRender = async () => {
+    if (!job || (job.status !== "queued" && job.status !== "rendering")) return;
+    const response = await fetch(`/api/render/${job.jobId}/cancel`, { method: "POST" });
+    if (response.ok) setJob((await response.json()) as RenderJob);
   };
 
   return (
@@ -242,37 +264,22 @@ export const InspectorPanel = () => {
             <Field label="Shadow">
               <Input type="number" value={project.style.shadow} onChange={(event) => updateStyle({ shadow: Number(event.target.value) })} />
             </Field>
-            <Field label="Cursor">
-              <Input
-                type="number"
-                step={0.1}
-                value={project.style.cursorSize}
-                onChange={(event) => updateStyle({ cursorSize: Number(event.target.value) })}
-              />
-            </Field>
           </div>
         </CollapsibleSection>
 
-      <CollapsibleSection
-        id="webcam"
-        title="Webcam"
-        summary={project.style.webcam.enabled ? `${project.style.webcam.corner}, ${project.style.webcam.size}%` : "Hidden"}
-        open={openSections.webcam}
-        onToggle={toggleSection}
-      >
-        <label className="flex items-center justify-between rounded-md border border-line bg-rail px-3 py-2 text-sm text-mist/80">
-          Show overlay
-          <input
-            type="checkbox"
-            checked={project.style.webcam.enabled}
-            onChange={(event) => updateStyle({ webcam: { enabled: event.target.checked } })}
-          />
-        </label>
+      {cameraBlob && (
+        <CollapsibleSection
+          id="webcam"
+          title="Camera"
+          summary={`${project.style.cameraOverlay.corner}, ${project.style.cameraOverlay.size}%`}
+          open={openSections.webcam}
+          onToggle={toggleSection}
+        >
         <div className={compactGrid}>
           <Field label="Corner">
             <Select
-              value={project.style.webcam.corner}
-              onChange={(event) => updateStyle({ webcam: { corner: event.target.value as typeof project.style.webcam.corner } })}
+              value={project.style.cameraOverlay.corner}
+              onChange={(event) => updateStyle({ cameraOverlay: { corner: event.target.value as typeof project.style.cameraOverlay.corner } })}
             >
               <option value="top-left">Top left</option>
               <option value="top-right">Top right</option>
@@ -283,12 +290,13 @@ export const InspectorPanel = () => {
           <Field label="Size %">
             <Input
               type="number"
-              value={project.style.webcam.size}
-              onChange={(event) => updateStyle({ webcam: { size: Number(event.target.value) } })}
+              value={project.style.cameraOverlay.size}
+              onChange={(event) => updateStyle({ cameraOverlay: { size: Number(event.target.value) } })}
             />
           </Field>
         </div>
       </CollapsibleSection>
+      )}
 
       <CollapsibleSection
         id="clip"
@@ -532,7 +540,7 @@ export const InspectorPanel = () => {
         {exportError && <p className="rounded-md border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-200">{exportError}</p>}
       </CollapsibleSection>
       </div>
-      {job && <RenderStatusPanel job={job} />}
+      {job && <RenderStatusPanel job={job} onCancel={cancelRender} />}
     </aside>
   );
 };

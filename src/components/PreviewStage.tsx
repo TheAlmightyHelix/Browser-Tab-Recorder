@@ -13,11 +13,13 @@ const aspectClass: Record<string, string> = {
 
 export const PreviewStage = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaFrameRef = useRef<HTMLDivElement | null>(null);
   const [mediaSize, setMediaSize] = useState({ width: 0, height: 0 });
   const {
     project,
     mediaUrl,
+    cameraUrl,
     currentTime,
     isPlaying,
     projectSavedAt,
@@ -72,6 +74,9 @@ export const PreviewStage = () => {
     const video = videoRef.current;
     if (!video || Math.abs(video.currentTime - currentTime) < 0.2) return;
     video.currentTime = currentTime;
+    if (cameraVideoRef.current && Math.abs(cameraVideoRef.current.currentTime - currentTime) >= 0.2) {
+      cameraVideoRef.current.currentTime = currentTime;
+    }
   }, [currentTime, mediaUrl]);
 
   useEffect(() => {
@@ -90,8 +95,10 @@ export const PreviewStage = () => {
     if (!video) return;
     if (isPlaying) {
       void video.play().catch(() => setPlaying(false));
+      if (cameraVideoRef.current) void cameraVideoRef.current.play().catch(() => undefined);
     } else {
       video.pause();
+      cameraVideoRef.current?.pause();
     }
   }, [isPlaying, mediaUrl, setPlaying]);
 
@@ -204,12 +211,20 @@ export const PreviewStage = () => {
               <p className="text-sm text-mist/50">Start a capture from the recorder panel.</p>
             </div>
           )}
-          {project.style.webcam.enabled && (
-            <div
-              className={`absolute rounded-full border-2 border-mist/80 bg-rail shadow-frame ${
-                project.style.webcam.corner.includes("top") ? "top-6" : "bottom-6"
-              } ${project.style.webcam.corner.includes("left") ? "left-6" : "right-6"}`}
-              style={{ width: `${project.style.webcam.size}%`, aspectRatio: "1" }}
+          {cameraUrl && (
+            <video
+              ref={cameraVideoRef}
+              className={`absolute object-cover shadow-frame ${
+                project.style.cameraOverlay.corner.includes("top") ? "top-6" : "bottom-6"
+              } ${project.style.cameraOverlay.corner.includes("left") ? "left-6" : "right-6"}`}
+              src={cameraUrl}
+              muted
+              playsInline
+              style={{
+                width: `${project.style.cameraOverlay.size}%`,
+                borderRadius: `${project.style.cameraOverlay.borderRadius}px`,
+                boxShadow: `0 ${Math.round(project.style.cameraOverlay.shadow / 2)}px ${project.style.cameraOverlay.shadow}px rgba(0,0,0,.38)`
+              }}
             />
           )}
           {activeCaption && (

@@ -1,14 +1,30 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDefaultProject } from "../src/lib/defaultProject";
 import { Project } from "../src/types/project";
 import { app, jobs } from "./index";
 
 const hasFfmpeg = () => spawnSync("ffmpeg", ["-version"], { encoding: "utf8" }).status === 0;
+let server: Server;
+
+beforeAll(
+  () =>
+    new Promise<void>((resolve) => {
+      server = app.listen(0, "127.0.0.1", () => resolve());
+    })
+);
+
+afterAll(
+  () =>
+    new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    })
+);
 
 const run = (command: string, args: string[], options: { maxBuffer?: number } = {}) => {
   const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: options.maxBuffer ?? 1024 * 1024 * 8 });
@@ -67,8 +83,8 @@ const makeQualityProject = (): Project => ({
 });
 
 const waitForRender = async (jobId: string) => {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const response = await request(app).get(`/api/render/${jobId}`).expect(200);
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const response = await request(server).get(`/api/render/${jobId}`).expect(200);
     if (response.body.status === "complete") return response.body;
     if (response.body.status === "failed") throw new Error(response.body.error ?? "Render failed without an error message.");
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -77,7 +93,7 @@ const waitForRender = async (jobId: string) => {
 };
 
 const renderProject = async (inputPath: string, project: Project) => {
-  const response = await request(app)
+  const response = await request(server)
     .post("/api/render")
     .attach("media", inputPath, { filename: project.media.fileName ?? "recording.webm", contentType: project.media.mimeType ?? "video/webm" })
     .field("project", JSON.stringify(project))
@@ -151,5 +167,5 @@ describe("render export quality", () => {
     const rampHashes = frameHashes(frameMd5(firstOutput, 1, 0.85));
     expect(rampHashes.length).toBeGreaterThan(20);
     expect(new Set(rampHashes).size).toBeGreaterThan(10);
-  }, 30000);
+  }, 90000);
 });

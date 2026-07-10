@@ -14,6 +14,10 @@ fs.mkdirSync(uploadDir, { recursive: true });
 fs.mkdirSync(renderRoot, { recursive: true });
 
 const upload = multer({ dest: uploadDir });
+const renderUpload = upload.fields([
+  { name: "media", maxCount: 1 },
+  { name: "cameraVideo", maxCount: 1 }
+]);
 export const jobs = new Map<string, RenderJob>();
 export const app = express();
 
@@ -36,8 +40,42 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/render", upload.single("media"), (req, res) => {
-  if (!req.file) {
+const isActiveJob = (job: RenderJob) => job.status === "queued" || job.status === "rendering";
+
+const serializeJob = (job: RenderJob) => ({
+  jobId: job.jobId,
+  status: job.status,
+  progress: job.progress,
+  renderVersion: job.renderVersion,
+  stage: job.stage,
+  detail: job.detail,
+  startedAt: job.startedAt,
+  completedAt: job.completedAt,
+  error: job.error
+});
+
+const uploadedFile = (files: Express.Multer.File[] | { [fieldname: string]: Express.Multer.File[] } | undefined, field: string) => {
+  if (!files || Array.isArray(files)) return undefined;
+  return files[field]?.[0];
+};
+
+app.post("/api/render", renderUpload, (req, res) => {
+  const activeJob = [...jobs.values()].find(isActiveJob);
+  if (activeJob) {
+    const media = uploadedFile(req.files, "media");
+    const cameraVideo = uploadedFile(req.files, "cameraVideo");
+    if (media?.path) fs.rmSync(media.path, { force: true });
+    if (cameraVideo?.path) fs.rmSync(cameraVideo.path, { force: true });
+    res.status(409).json({
+      message: "A render is already running. Cancel it or wait for it to finish before starting another export.",
+      job: serializeJob(activeJob)
+    });
+    return;
+  }
+
+  const media = uploadedFile(req.files, "media");
+  const cameraVideo = uploadedFile(req.files, "cameraVideo");
+  if (!media) {
     res.status(400).send("Missing media file.");
     return;
   }
@@ -64,13 +102,14 @@ app.post("/api/render", upload.single("media"), (req, res) => {
     jobId,
     status: "queued",
     progress: 0,
-    inputPath: req.file.path,
+    inputPath: media.path,
+    cameraInputPath: cameraVideo?.path,
     outputPath,
     downloadName
   };
 
   jobs.set(jobId, job);
-  res.status(202).json({ jobId, status: job.status, progress: job.progress });
+  res.status(202).json(serializeJob(job));
   queueMicrotask(() => startRender(job, project, renderDir));
 });
 
@@ -80,12 +119,26 @@ app.get("/api/render/:jobId", (req, res) => {
     res.status(404).send("Render job not found.");
     return;
   }
-  res.json({
-    jobId: job.jobId,
-    status: job.status,
-    progress: job.progress,
-    error: job.error
-  });
+  res.json(serializeJob(job));
+});
+
+app.post("/api/render/:jobId/cancel", (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) {
+    res.status(404).send("Render job not found.");
+    return;
+  }
+  if (!isActiveJob(job)) {
+    res.json(serializeJob(job));
+    return;
+  }
+  job.status = "failed";
+  job.error = "Render cancelled.";
+  job.stage = "cancelled";
+  job.detail = "Render cancelled.";
+  job.completedAt = new Date().toISOString();
+  job.process?.kill("SIGTERM");
+  res.json(serializeJob(job));
 });
 
 app.get("/api/render/:jobId/download", (req, res) => {

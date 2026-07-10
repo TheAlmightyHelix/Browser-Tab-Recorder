@@ -8,6 +8,7 @@ import {
   deleteCaption,
   deleteSegment,
   deleteZoomKeyframe,
+  migrateProjectAssets,
   setMediaDuration,
   splitSegment,
   touch,
@@ -24,6 +25,8 @@ interface EditorState {
   project: Project;
   mediaBlob: Blob | null;
   mediaUrl: string | null;
+  cameraBlob: Blob | null;
+  cameraUrl: string | null;
   currentTime: number;
   isPlaying: boolean;
   recordingSavedAt: number | null;
@@ -38,8 +41,14 @@ interface EditorState {
   hydrate: () => Promise<void>;
   undo: () => void;
   redo: () => void;
+  beginTimelineEdit: () => void;
+  endTimelineEdit: () => void;
   setProjectName: (name: string) => void;
-  setRecording: (blob: Blob, metadata: Partial<Project["media"]>) => Promise<void>;
+  setRecording: (
+    blob: Blob,
+    metadata: Partial<Project["media"]>,
+    camera?: { blob: Blob; metadata: Partial<Project["media"]> }
+  ) => Promise<void>;
   deleteRecording: () => Promise<void>;
   setCurrentTime: (time: number) => void;
   setPlaying: (isPlaying: boolean) => void;
@@ -69,6 +78,8 @@ const replaceMediaUrl = (url: string | null) => {
 };
 
 export const useEditorStore = create<EditorState>((set, get) => {
+  let historyBatchBase: Project | null = null;
+
   const persistProject = (project: Project) => {
     void saveProject(project)
       .then(() => {
@@ -83,6 +94,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
     const { project, undoStack } = get();
     if (next === project) {
       if (Object.keys(patch).length > 0) set(patch);
+      return;
+    }
+
+    if (historyBatchBase) {
+      set({ ...patch, project: next });
       return;
     }
 
@@ -113,6 +129,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     project: createDefaultProject(),
     mediaBlob: null,
     mediaUrl: null,
+    cameraBlob: null,
+    cameraUrl: null,
     currentTime: 0,
     isPlaying: false,
     recordingSavedAt: null,
@@ -128,13 +146,19 @@ export const useEditorStore = create<EditorState>((set, get) => {
   hydrate: async () => {
     const projects = await loadProjects();
     const storedProject = projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? createDefaultProject();
-    const project = setMediaDuration(storedProject, storedProject.media.duration);
-    const blob = project.media.blobId ? await loadBlob(project.media.blobId) : null;
+    const project = setMediaDuration(migrateProjectAssets(storedProject), storedProject.media.duration);
+    const screenAsset = project.assets.screenVideo;
+    const blobId = screenAsset?.blobId ?? project.media.blobId;
+    const cameraBlobId = project.assets.cameraVideo?.blobId;
+    const [blob, cameraBlob] = await Promise.all([blobId ? loadBlob(blobId) : null, cameraBlobId ? loadBlob(cameraBlobId) : null]);
     const mediaUrl = blob ? URL.createObjectURL(blob) : null;
+    const cameraUrl = cameraBlob ? URL.createObjectURL(cameraBlob) : null;
     set({
       project,
       mediaBlob: blob ?? null,
       mediaUrl,
+      cameraBlob: cameraBlob ?? null,
+      cameraUrl,
       undoStack: [],
       redoStack: [],
       canUndo: false,
@@ -182,13 +206,37 @@ export const useEditorStore = create<EditorState>((set, get) => {
     persistProject(next);
   },
 
+  beginTimelineEdit: () => {
+    historyBatchBase ??= get().project;
+  },
+
+  endTimelineEdit: () => {
+    if (!historyBatchBase) return;
+    const base = historyBatchBase;
+    historyBatchBase = null;
+    const { project, undoStack } = get();
+    if (project === base) return;
+    const nextUndoStack = [...undoStack, base].slice(-HISTORY_LIMIT);
+    set({
+      undoStack: nextUndoStack,
+      redoStack: [],
+      canUndo: nextUndoStack.length > 0,
+      canRedo: false
+    });
+    persistProject(project);
+  },
+
   setProjectName: (name) => commitProject(touch({ ...get().project, name })),
 
-  setRecording: async (blob, metadata) => {
+  setRecording: async (blob, metadata, camera) => {
     const blobId = `blob_${crypto.randomUUID()}`;
     await saveBlob(blobId, blob);
+    const cameraBlobId = camera ? `blob_${crypto.randomUUID()}` : null;
+    if (cameraBlobId && camera) await saveBlob(cameraBlobId, camera.blob);
     set(({ project, mediaUrl }) => {
+      const cameraUrl = get().cameraUrl;
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+      if (cameraUrl) URL.revokeObjectURL(cameraUrl);
       const next = setMediaDuration(
         touch({
           ...project,
@@ -199,16 +247,47 @@ export const useEditorStore = create<EditorState>((set, get) => {
             fileName: metadata.fileName ?? "recording.webm",
             mimeType: blob.type,
             hasAudio: metadata.hasAudio ?? project.media.hasAudio
+          },
+          assets: {
+            ...(project.assets ?? {}),
+            screenVideo: {
+              role: "screenVideo",
+              blobId,
+              fileName: metadata.fileName ?? "recording.webm",
+              mimeType: blob.type,
+              duration: metadata.duration ?? project.media.duration,
+              width: metadata.width ?? project.media.width,
+              height: metadata.height ?? project.media.height,
+              startOffset: 0,
+              hasAudio: metadata.hasAudio ?? project.media.hasAudio
+            },
+            ...(cameraBlobId && camera
+              ? {
+                  cameraVideo: {
+                    role: "cameraVideo" as const,
+                    blobId: cameraBlobId,
+                    fileName: camera.metadata.fileName ?? "camera.webm",
+                    mimeType: camera.blob.type,
+                    duration: camera.metadata.duration ?? metadata.duration ?? project.media.duration,
+                    width: camera.metadata.width ?? 1280,
+                    height: camera.metadata.height ?? 720,
+                    startOffset: 0
+                  }
+                }
+              : {})
           }
         }),
         metadata.duration ?? project.media.duration
       );
       const nextUrl = replaceMediaUrl(URL.createObjectURL(blob));
+      const nextCameraUrl = camera ? replaceMediaUrl(URL.createObjectURL(camera.blob)) : null;
       persistProject(next);
       return {
         project: next,
         mediaBlob: blob,
         mediaUrl: nextUrl,
+        cameraBlob: camera?.blob ?? null,
+        cameraUrl: nextCameraUrl,
         recordingSavedAt: Date.now(),
         undoStack: [],
         redoStack: [],
@@ -219,15 +298,21 @@ export const useEditorStore = create<EditorState>((set, get) => {
   },
 
   deleteRecording: async () => {
-    const { project, mediaUrl } = get();
+    const { project, mediaUrl, cameraUrl } = get();
     const next = clearProjectRecording(project);
-    if (project.media.blobId) await deleteBlob(project.media.blobId);
+    const blobIds = new Set(
+      [project.media.blobId, ...Object.values(project.assets ?? {}).map((asset) => asset?.blobId)].filter(Boolean) as string[]
+    );
+    await Promise.all([...blobIds].map((blobId) => deleteBlob(blobId)));
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+    if (cameraUrl) URL.revokeObjectURL(cameraUrl);
     await saveProject(next);
     set({
       project: next,
       mediaBlob: null,
       mediaUrl: null,
+      cameraBlob: null,
+      cameraUrl: null,
       currentTime: 0,
       isPlaying: false,
       projectSavedAt: Date.now(),
