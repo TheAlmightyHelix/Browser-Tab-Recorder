@@ -1,11 +1,21 @@
 import { Pause, Play, Scissors, Trash2 } from "lucide-react";
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { useMemo, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { useEditorStore } from "../store/editorStore";
 import { CaptionCue, Segment, ZoomKeyframe } from "../types/project";
 import { IconButton } from "./IconButton";
 
 const pct = (value: number, duration: number) => `${duration ? (value / duration) * 100 : 0}%`;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+const tickSteps = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+
+const tickStepForDuration = (duration: number) => tickSteps.find((step) => duration / step <= 8) ?? tickSteps[tickSteps.length - 1];
+
+const formatTick = (seconds: number) => {
+  if (seconds < 60) return `${Number(seconds.toFixed(seconds < 1 ? 2 : seconds < 10 ? 1 : 0))}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = Math.round(seconds % 60);
+  return `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
+};
 
 export const Timeline = () => {
   const {
@@ -35,6 +45,25 @@ export const Timeline = () => {
   } = useEditorStore();
   const duration = project.media.duration;
   const timelineRef = useRef<HTMLDivElement | null>(null);
+  const tickStep = duration ? tickStepForDuration(duration) : 1;
+  const majorTicks = useMemo(() => {
+    if (!duration) return [];
+    const ticks = Array.from({ length: Math.floor(duration / tickStep) + 1 }, (_, index) => Number((index * tickStep).toFixed(3)));
+    if (ticks[ticks.length - 1] !== duration) ticks.push(duration);
+    return ticks;
+  }, [duration, tickStep]);
+  const labeledMajorTicks = useMemo(() => {
+    if (!duration) return [];
+    const minLabelGapSeconds = Math.max(tickStep * 0.65, duration * 0.12);
+    return majorTicks.filter((tick) => tick === 0 || Math.abs(tick - duration) < 0.001 || duration - tick >= minLabelGapSeconds);
+  }, [duration, majorTicks, tickStep]);
+  const minorTicks = useMemo(() => {
+    if (!duration) return [];
+    const minorStep = tickStep / 4;
+    return Array.from({ length: Math.floor(duration / minorStep) + 1 }, (_, index) => Number((index * minorStep).toFixed(3))).filter(
+      (tick) => tick > 0 && tick < duration && Math.abs(tick / tickStep - Math.round(tick / tickStep)) > 0.001
+    );
+  }, [duration, tickStep]);
   const selectedDelete = selectedSegmentId
     ? { label: "Delete selected clip", run: () => deleteSegment(selectedSegmentId) }
     : selectedZoomId
@@ -234,74 +263,114 @@ export const Timeline = () => {
     });
 
   return (
-    <section className="h-80 border-t border-line bg-panel p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-mist">Timeline</h2>
-          <p className="text-xs text-mist/45">{duration ? `${duration.toFixed(1)}s source` : "Record to start editing"}</p>
-        </div>
-        <div className="flex items-center gap-2">
+    <section className="h-64 border-t border-line bg-panel p-3">
+      <div className="mb-2 flex h-9 items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {duration > 0 && (
+            <IconButton
+              id="timeline-play-toggle"
+              label={isPlaying ? "Pause preview" : "Play preview"}
+              onClick={() => setPlaying(!isPlaying)}
+            >
+              {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+            </IconButton>
+          )}
+          {duration > 0 && (
           <div className="flex overflow-hidden rounded-md border border-line bg-rail">
             <button
-              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={!duration}
+              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5"
               onClick={() => addSegment(currentTime, Math.min(duration, currentTime + 3))}
               title="Add a non-overlapping video clip from the current playhead."
             >
               + Clip
             </button>
             <button
-              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={!duration}
+              id="timeline-add-zoom"
+              className="h-8 border-r border-line px-3 text-xs text-mist transition hover:bg-mist/5"
               onClick={() => addZoom(currentTime)}
               title="Add a zoom block at the current playhead."
             >
               + Zoom
             </button>
             <button
-              className="h-8 px-3 text-xs text-mist transition hover:bg-mist/5 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={!duration}
+              id="timeline-add-caption"
+              className="h-8 px-3 text-xs text-mist transition hover:bg-mist/5"
               onClick={() => addCaption(currentTime)}
               title="Add a caption range at the current playhead."
             >
               + Caption
             </button>
           </div>
-          <IconButton
-            label="Split selected segment"
-            disabled={!selectedSegmentId}
-            onClick={() => selectedSegmentId && splitSegment(selectedSegmentId, currentTime)}
-          >
-            <Scissors size={15} />
-          </IconButton>
-          <IconButton
-            label={selectedDelete?.label ?? "Delete selected timeline object"}
-            disabled={!selectedDelete}
-            onClick={() => selectedDelete?.run()}
-          >
-            <Trash2 size={15} />
-          </IconButton>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {duration > 0 && (
+            <span className="rounded-md border border-line bg-ink px-2 py-1 text-right text-xs text-mist/60">
+              {currentTime.toFixed(2)}s
+            </span>
+          )}
+          {selectedSegmentId && (
+            <IconButton label="Split selected clip" onClick={() => splitSegment(selectedSegmentId, currentTime)}>
+              <Scissors size={15} />
+            </IconButton>
+          )}
+          {selectedDelete && (
+            <IconButton label={selectedDelete.label} onClick={() => selectedDelete.run()}>
+              <Trash2 size={15} />
+            </IconButton>
+          )}
         </div>
       </div>
 
-      <div className="relative grid h-36 grid-cols-[88px_1fr] gap-3 rounded-md border border-line bg-ink p-3">
+      <div className="relative grid h-44 grid-cols-[88px_1fr] gap-3 rounded-md border border-line bg-ink p-3">
         <div className="grid gap-2 text-[11px] font-medium uppercase tracking-[0.08em] text-mist/45">
+          <span className="grid h-8 content-center">Time</span>
           <span className="grid h-8 content-center">Video</span>
           <span className="grid h-8 content-center">Zooms</span>
           <span className="grid h-8 content-center">Captions</span>
         </div>
         <div
           ref={timelineRef}
-          className="relative grid cursor-col-resize gap-2"
-          title="Click or drag to scrub the playhead."
-          onPointerDown={beginScrub}
+          className="relative grid gap-2"
         >
-          <button
-            className="absolute bottom-0 top-0 z-20 w-px cursor-col-resize bg-accent"
+          <span
+            className="pointer-events-none absolute bottom-0 top-0 z-20 w-px bg-accent"
             style={{ left: pct(currentTime, duration) }}
             title="Playhead"
-            onPointerDown={beginScrub}
           />
+          <div
+            className="relative h-8 cursor-col-resize rounded bg-rail/55"
+            title="Drag the time ruler to move the playhead."
+            onPointerDown={beginScrub}
+          >
+            {minorTicks.map((tick) => (
+              <span
+                key={`minor-${tick}`}
+                className="absolute bottom-1 h-2 w-px bg-mist/20"
+                style={{ left: pct(tick, duration) }}
+              />
+            ))}
+            {majorTicks.map((tick) => {
+              const isLastTick = Math.abs(tick - duration) < 0.001;
+              const showLabel = labeledMajorTicks.includes(tick);
+              return (
+                <span
+                  key={`major-${tick}`}
+                  className="absolute bottom-1 top-1 w-px bg-mist/45"
+                  style={{ left: pct(tick, duration) }}
+                >
+                  {showLabel && (
+                    <span
+                      className="absolute top-0 whitespace-nowrap text-[10px] font-medium text-mist/50"
+                      style={isLastTick ? { right: 4 } : { left: 4 }}
+                    >
+                      {formatTick(tick)}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
           <div className="relative h-8 rounded bg-rail" title="Video segments kept in the export">
             {project.segments.map((segment) => (
               <button
@@ -422,21 +491,6 @@ export const Timeline = () => {
         </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-[1fr_88px] gap-3">
-        <div className="flex items-center gap-3">
-          <IconButton
-            label={isPlaying ? "Pause preview" : "Play preview"}
-            disabled={!duration}
-            onClick={() => setPlaying(!isPlaying)}
-          >
-            {isPlaying ? <Pause size={15} /> : <Play size={15} />}
-          </IconButton>
-          <p className="text-xs text-mist/45">Click or drag in the timeline to move the playhead.</p>
-        </div>
-        <span className="rounded-md border border-line bg-ink px-2 py-1 text-right text-xs text-mist/60">
-          {currentTime.toFixed(2)}s
-        </span>
-      </div>
     </section>
   );
 };

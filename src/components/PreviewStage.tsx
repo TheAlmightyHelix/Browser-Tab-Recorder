@@ -26,17 +26,12 @@ const zoomCropSize = (sourceWidth: number, sourceHeight: number, targetAspect: n
   };
 };
 
-const aspectClass: Record<string, string> = {
-  "16:9": "aspect-video",
-  "9:16": "aspect-[9/16] max-h-[70vh]",
-  "1:1": "aspect-square max-h-[70vh]",
-  "4:3": "aspect-[4/3]"
-};
-
 export const PreviewStage = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewViewportRef = useRef<HTMLDivElement | null>(null);
   const mediaFrameRef = useRef<HTMLDivElement | null>(null);
+  const [previewViewportSize, setPreviewViewportSize] = useState({ width: 0, height: 0 });
   const [mediaSize, setMediaSize] = useState({ width: 0, height: 0 });
   const {
     project,
@@ -81,6 +76,28 @@ export const PreviewStage = () => {
     backfaceVisibility: "hidden"
   };
   const targetAspect = aspectRatioValue[project.style.aspectRatio] ?? 16 / 9;
+  const previewFrameSize = useMemo(() => {
+    if (!previewViewportSize.width || !previewViewportSize.height) return null;
+    const maxWidth = Math.min(previewViewportSize.width, 1024);
+    const width = Math.min(maxWidth, previewViewportSize.height * targetAspect);
+    return {
+      width,
+      height: width / targetAspect
+    };
+  }, [previewViewportSize.height, previewViewportSize.width, targetAspect]);
+  const previewFrameStyle: CSSProperties = {
+    background: project.style.background,
+    padding: `${project.style.padding}px`,
+    ...(previewFrameSize
+      ? {
+          width: `${previewFrameSize.width}px`,
+          height: `${previewFrameSize.height}px`
+        }
+      : {
+          width: "100%",
+          aspectRatio: String(targetAspect)
+        })
+  };
   const activeCaptionFontSize = activeCaption ? clamp(normalizeCaptionFontSize(activeCaption.fontSize) / 3.2, 12, 30) : 14;
   const selectedZoomBox = selectedZoom && mediaSize.width && mediaSize.height
     ? zoomCropSize(mediaSize.width, mediaSize.height, targetAspect, selectedZoom.scale)
@@ -140,6 +157,22 @@ export const PreviewStage = () => {
   }, [isPlaying, mediaUrl, setPlaying]);
 
   useEffect(() => {
+    const viewport = previewViewportRef.current;
+    if (!viewport) return undefined;
+    const updateSize = () => {
+      const rect = viewport.getBoundingClientRect();
+      const nextSize = { width: Math.max(0, Math.floor(rect.width)), height: Math.max(0, Math.floor(rect.height)) };
+      setPreviewViewportSize((current) =>
+        current.width === nextSize.width && current.height === nextSize.height ? current : nextSize
+      );
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     const frame = mediaFrameRef.current;
     if (!frame) return undefined;
     const updateSize = () => {
@@ -177,6 +210,28 @@ export const PreviewStage = () => {
       scale: Number((baseCrop.maxWidth / clampedWidth).toFixed(2)),
       x: Number((((left + clampedWidth / 2) / mediaSize.width) * 100).toFixed(2)),
       y: Number((((top + sourceHeight / 2) / mediaSize.height) * 100).toFixed(2))
+    });
+  };
+
+  const updateSelectedZoomBoxFromCenter = (centerX: number, centerY: number, sourceWidth: number) => {
+    if (!selectedZoom || !mediaSize.width || !mediaSize.height) return;
+    const baseCrop = zoomCropSize(mediaSize.width, mediaSize.height, targetAspect, 1);
+    const maxCenteredWidth = Math.min(
+      baseCrop.maxWidth,
+      centerX * 2,
+      (mediaSize.width - centerX) * 2,
+      centerY * targetAspect * 2,
+      (mediaSize.height - centerY) * targetAspect * 2
+    );
+    if (maxCenteredWidth <= 0) return;
+    const minWidth = Math.min(baseCrop.maxWidth / 3, maxCenteredWidth);
+    const clampedWidth = clamp(sourceWidth, minWidth, maxCenteredWidth);
+    const sourceHeight = clampedWidth / targetAspect;
+
+    updateZoom(selectedZoom.id, {
+      scale: Number((baseCrop.maxWidth / clampedWidth).toFixed(2)),
+      x: Number(((centerX / mediaSize.width) * 100).toFixed(2)),
+      y: Number(((centerY / mediaSize.height) * 100).toFixed(2))
     });
   };
 
@@ -239,6 +294,8 @@ export const PreviewStage = () => {
       mediaSize.height - selectedZoomBox.sourceHeight
     );
     const startWidth = selectedZoomBox.sourceWidth;
+    const centerX = startLeft + startWidth / 2;
+    const centerY = startTop + selectedZoomBox.sourceHeight / 2;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
 
@@ -246,14 +303,8 @@ export const PreviewStage = () => {
       const nextPointer = sourcePointFromClient(moveEvent.clientX, moveEvent.clientY);
       if (!nextPointer) return;
       const delta = nextPointer.x - pointerStart.x;
-      const centerY = startTop + selectedZoomBox.sourceHeight / 2;
-      if (edge === "left") {
-        const nextWidth = startWidth - delta;
-        updateSelectedZoomBox(startLeft + delta, centerY - nextWidth / targetAspect / 2, nextWidth);
-        return;
-      }
-      const nextWidth = startWidth + delta;
-      updateSelectedZoomBox(startLeft, centerY - nextWidth / targetAspect / 2, nextWidth);
+      const nextWidth = edge === "left" ? startWidth - delta * 2 : startWidth + delta * 2;
+      updateSelectedZoomBoxFromCenter(centerX, centerY, nextWidth);
     };
     const handleUp = () => {
       endTimelineEdit();
@@ -268,26 +319,26 @@ export const PreviewStage = () => {
   };
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-ink">
-      <div className="flex h-12 items-center justify-between gap-4 border-b border-line px-4">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-mist">{projectTitle}</h1>
-          <p className="text-[11px] text-mist/40">{projectSavedAt ? "Autosaved" : "Autosave on"}</p>
+    <main className="flex min-h-0 min-w-0 flex-col bg-ink">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-4 border-b border-line px-4">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h1 className="min-w-0 truncate text-base font-semibold text-mist">{projectTitle}</h1>
+          <p className="shrink-0 text-[11px] text-mist/40">{projectSavedAt ? "Autosaved" : "Autosave on"}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <IconButton label="Undo" disabled={!canUndo} onClick={undo}>
-            <Undo2 size={16} />
+          <IconButton className="h-8 w-8" label="Undo" disabled={!canUndo} onClick={undo}>
+            <Undo2 size={15} />
           </IconButton>
-          <IconButton label="Redo" disabled={!canRedo} onClick={redo}>
-            <Redo2 size={16} />
+          <IconButton className="h-8 w-8" label="Redo" disabled={!canRedo} onClick={redo}>
+            <Redo2 size={15} />
           </IconButton>
         </div>
       </div>
 
-      <div className="grid flex-1 place-items-center overflow-hidden p-6">
+      <div ref={previewViewportRef} className="grid min-h-0 flex-1 place-items-center overflow-hidden">
         <div
-          className={`relative grid w-full max-w-5xl place-items-center overflow-hidden rounded-md ${aspectClass[project.style.aspectRatio]}`}
-          style={{ background: project.style.background, padding: `${project.style.padding}px` }}
+          className="relative grid max-h-full max-w-full place-items-center overflow-hidden"
+          style={previewFrameStyle}
         >
           {mediaUrl ? (
             <>
@@ -310,11 +361,11 @@ export const PreviewStage = () => {
               )}
               <div
                 ref={mediaFrameRef}
-                className={selectedZoom ? "relative max-h-full max-w-full" : "relative max-h-full max-w-full"}
+                className="relative inline-grid max-h-full max-w-full place-items-center"
               >
                 <video
                   ref={videoRef}
-                  className="max-h-full max-w-full"
+                  className="block max-h-full max-w-full"
                   src={mediaUrl}
                   style={videoStyle}
                   onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}

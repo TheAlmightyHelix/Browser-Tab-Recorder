@@ -40,3 +40,9 @@ input[type="range"] {
 video {
   background: #050608;
 }
+
+.guide-highlight {
+  outline: 2px solid #2f6df6;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 8px rgba(47, 109, 246, 0.22);
+}

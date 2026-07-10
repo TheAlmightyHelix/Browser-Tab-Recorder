@@ -1,4 +1,6 @@
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { IconButton } from "./components/IconButton";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { NextStepsPanel } from "./components/NextStepsPanel";
 import { PreviewStage } from "./components/PreviewStage";
@@ -37,6 +39,7 @@ export const App = () => {
   const deleteZoom = useEditorStore((state) => state.deleteZoom);
   const deleteCaption = useEditorStore((state) => state.deleteCaption);
   const [showSavedToast, setShowSavedToast] = useState(false);
+  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false);
   const lastToastRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -141,11 +144,40 @@ export const App = () => {
           <p className="mt-1 text-xs text-mist/60">Use the timeline to review, then add zooms, captions, or export.</p>
         </div>
       )}
-      <aside className="w-72 shrink-0 border-r border-line bg-panel">
-        <RecorderPanel />
-        <NextStepsPanel />
+      <aside
+        className={`flex min-h-0 shrink-0 flex-col border-r border-line bg-panel transition-[width] duration-200 ${
+          leftPanelCollapsed ? "w-12" : "w-72"
+        }`}
+      >
+        {leftPanelCollapsed ? (
+          <div className="grid gap-2 p-1.5">
+            <IconButton
+              className="h-9 w-9 border-transparent bg-transparent text-mist/60 hover:border-transparent hover:bg-mist/5 hover:text-mist"
+              label="Expand recorder panel"
+              onClick={() => setLeftPanelCollapsed(false)}
+            >
+              <PanelLeftOpen size={16} />
+            </IconButton>
+          </div>
+        ) : (
+          <>
+            <div className="flex h-10 shrink-0 items-center justify-end border-b border-line px-1.5">
+              <IconButton
+                className="h-8 w-8 border-transparent bg-transparent text-mist/60 hover:border-transparent hover:bg-mist/5 hover:text-mist"
+                label="Collapse recorder panel"
+                onClick={() => setLeftPanelCollapsed(true)}
+              >
+                <PanelLeftClose size={15} />
+              </IconButton>
+            </div>
+            <div className="min-h-0 overflow-y-auto">
+              <RecorderPanel />
+              <NextStepsPanel />
+            </div>
+          </>
+        )}
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_auto]">
         <PreviewStage />
         <Timeline />
       </div>

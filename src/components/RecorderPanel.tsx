@@ -216,6 +216,7 @@ export const RecorderPanel = () => {
       <div className="flex items-center gap-2">
         {recorderState === "idle" && (
           <button
+            id="recorder-record-button"
             className="flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-white transition hover:bg-blue-500"
             onClick={requestCapture}
           >

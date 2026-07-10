@@ -1,4 +1,4 @@
-import { ChevronDown, Download, Scissors, Square, Trash2 } from "lucide-react";
+import { ChevronDown, Download, Square } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { MAX_CAPTION_FONT_SIZE, MIN_CAPTION_FONT_SIZE, normalizeCaptionFontSize } from "../lib/projectOps";
 import { useEditorStore } from "../store/editorStore";
@@ -53,7 +53,7 @@ const CollapsibleSection = ({
   actions?: ReactNode;
   children: ReactNode;
 }) => (
-  <section className="border-b border-line">
+  <section id={`${id}-panel`} className="border-b border-line">
     <div className="flex items-center gap-2 p-4">
       <button
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -103,7 +103,6 @@ export const InspectorPanel = () => {
     project,
     mediaBlob,
     cameraBlob,
-    currentTime,
     selectedSegmentId,
     selectedZoomId,
     selectedCaptionId,
@@ -111,12 +110,8 @@ export const InspectorPanel = () => {
     updateStyle,
     updateExportSettings,
     updateSegment,
-    deleteSegment,
-    splitSegment,
     updateZoom,
-    deleteZoom,
     updateCaption,
-    deleteCaption,
   } = useEditorStore();
   const [job, setJob] = useState<RenderJob | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -323,24 +318,6 @@ export const InspectorPanel = () => {
         }
         open={openSections.clip}
         onToggle={toggleSection}
-        actions={
-          <div className="flex items-center gap-2">
-            <IconButton
-              label="Split clip at playhead"
-              disabled={!selectedSegment}
-              onClick={() => selectedSegment && splitSegment(selectedSegment.id, currentTime)}
-            >
-              <Scissors size={15} />
-            </IconButton>
-            <IconButton
-              label="Delete clip"
-              disabled={!selectedSegment}
-              onClick={() => selectedSegment && deleteSegment(selectedSegment.id)}
-            >
-              <Trash2 size={15} />
-            </IconButton>
-          </div>
-        }
       >
         {selectedSegment ? (
           <>
@@ -383,11 +360,6 @@ export const InspectorPanel = () => {
         summary={selectedZoom ? `${selectedZoom.scale}x for ${formatNumber(selectedZoom.duration)}s` : "No zoom selected"}
         open={openSections.zoom}
         onToggle={toggleSection}
-        actions={
-          <IconButton label="Delete zoom" disabled={!selectedZoom} onClick={() => selectedZoom && deleteZoom(selectedZoom.id)}>
-            <Trash2 size={15} />
-          </IconButton>
-        }
       >
         {selectedZoom ? (
           <>
@@ -454,11 +426,6 @@ export const InspectorPanel = () => {
         summary={selectedCaption ? `${formatNumber(selectedCaption.start)}-${formatNumber(selectedCaption.end)}s` : "No caption selected"}
         open={openSections.captions}
         onToggle={toggleSection}
-        actions={
-          <IconButton label="Delete caption" disabled={!selectedCaption} onClick={() => selectedCaption && deleteCaption(selectedCaption.id)}>
-            <Trash2 size={15} />
-          </IconButton>
-        }
       >
         {selectedCaption ? (
           <>
