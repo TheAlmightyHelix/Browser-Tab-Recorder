@@ -54,6 +54,7 @@ export interface CaptionCue {
   start: number;
   end: number;
   text: string;
+  fontSize?: number;
 }
 
 export interface ProjectStyle {

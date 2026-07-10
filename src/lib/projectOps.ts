@@ -4,10 +4,16 @@ import { createId } from "./defaultProject";
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const MIN_SEGMENT_DURATION = 0.1;
 const MIN_ZOOM_DURATION = 0.5;
+export const DEFAULT_CAPTION_FONT_SIZE = 46;
+export const MIN_CAPTION_FONT_SIZE = 24;
+export const MAX_CAPTION_FONT_SIZE = 96;
 const finiteOr = (value: unknown, fallback: number) => {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : fallback;
 };
+
+export const normalizeCaptionFontSize = (value: unknown) =>
+  clamp(finiteOr(value, DEFAULT_CAPTION_FONT_SIZE), MIN_CAPTION_FONT_SIZE, MAX_CAPTION_FONT_SIZE);
 
 interface TimelineRange {
   id: string;
@@ -64,6 +70,18 @@ const withoutOverlaps = <T extends TimelineRange>(ranges: T[], duration: number,
       return [{ ...range, start, end }];
     });
 };
+
+const closestPreviousByStart = <T extends { start: number }>(items: T[], start: number) => {
+  const sorted = [...items].sort((a, b) => a.start - b.start);
+  const previous = sorted.filter((item) => item.start <= start);
+  return previous[previous.length - 1] ?? sorted[sorted.length - 1];
+};
+
+const closestPreviousZoom = (zooms: ZoomKeyframe[], start: number) =>
+  closestPreviousByStart(
+    zooms.map((zoom) => ({ ...zoom, start: zoom.time })),
+    start
+  );
 
 export const touch = (project: Project): Project => ({
   ...project,
@@ -226,10 +244,17 @@ export const splitSegment = (project: Project, id: string, time: number): Projec
 
 export const addZoomKeyframe = (project: Project, time: number): Project => {
   const start = clamp(time, 0, project.media.duration || time);
+  const previousZoom = closestPreviousZoom(project.zoomKeyframes, start);
+  const preferredDuration = clamp(
+    finiteOr(previousZoom?.duration, 2.5),
+    MIN_ZOOM_DURATION,
+    Math.max(MIN_ZOOM_DURATION, project.media.duration || 2.5)
+  );
+  const preferredScale = clamp(finiteOr(previousZoom?.scale, 1.8), 1, 3);
   const available = findAvailableRange(
     project.zoomKeyframes.map((zoom) => ({ id: zoom.id, start: zoom.time, end: zoom.time + zoom.duration })),
     start,
-    start + 2.5,
+    start + preferredDuration,
     project.media.duration,
     MIN_ZOOM_DURATION
   );
@@ -244,8 +269,8 @@ export const addZoomKeyframe = (project: Project, time: number): Project => {
         duration: available.end - available.start,
         x: 50,
         y: 50,
-        scale: 1.8,
-        easing: "ease" as const
+        scale: preferredScale,
+        easing: previousZoom?.easing ?? ("ease" as const)
       }
     ].sort((a, b) => a.time - b.time)
   });
@@ -283,40 +308,54 @@ export const deleteZoomKeyframe = (project: Project, id: string): Project =>
     zoomKeyframes: project.zoomKeyframes.filter((zoom) => zoom.id !== id)
   });
 
-export const addCaption = (project: Project, at = 0): Project =>
-  touch({
+export const addCaption = (project: Project, at = 0): Project => {
+  const start = clamp(at, 0, project.media.duration || at);
+  const previousCaption = closestPreviousByStart(project.captions, start);
+  const available = findAvailableRange(project.captions, start, start + 2.5, project.media.duration, MIN_SEGMENT_DURATION);
+  if (!available) return project;
+  return touch({
     ...project,
     captions: [
       ...project.captions,
       {
         id: createId("caption"),
-        start: clamp(at, 0, project.media.duration || at),
-        end: clamp(at + 2.5, 0.1, project.media.duration || at + 2.5),
-        text: "New caption"
+        start: available.start,
+        end: available.end,
+        text: "New caption",
+        fontSize: normalizeCaptionFontSize(previousCaption?.fontSize)
       }
     ].sort((a, b) => a.start - b.start)
   });
+};
 
-export const updateCaption = (project: Project, id: string, patch: Partial<CaptionCue>): Project =>
-  touch({
+export const updateCaption = (project: Project, id: string, patch: Partial<CaptionCue>): Project => {
+  const caption = project.captions.find((item) => item.id === id);
+  if (!caption) return project;
+  const requestedStart = patch.start ?? caption.start;
+  const requestedEnd = patch.end ?? caption.end;
+  const desiredStart = clamp(requestedStart, 0, project.media.duration || caption.start);
+  const desired = {
+    ...caption,
+    ...patch,
+    start: desiredStart,
+    end: clamp(requestedEnd, desiredStart + MIN_SEGMENT_DURATION, project.media.duration || requestedEnd || caption.end),
+    fontSize: patch.fontSize === undefined ? caption.fontSize : normalizeCaptionFontSize(patch.fontSize)
+  };
+  const available = findAvailableRange(
+    project.captions.filter((item) => item.id !== id),
+    desired.start,
+    desired.end,
+    project.media.duration,
+    MIN_SEGMENT_DURATION
+  );
+  if (!available) return project;
+  return touch({
     ...project,
     captions: project.captions
-      .map((caption) =>
-        caption.id === id
-          ? {
-              ...caption,
-              ...patch,
-              start: clamp(patch.start ?? caption.start, 0, project.media.duration || caption.start),
-              end: clamp(
-                patch.end ?? caption.end,
-                (patch.start ?? caption.start) + 0.1,
-                project.media.duration || patch.end || caption.end
-              )
-            }
-          : caption
-      )
+      .map((item) => (item.id === id ? { ...desired, start: available.start, end: available.end } : item))
       .sort((a, b) => a.start - b.start)
   });
+};
 
 export const deleteCaption = (project: Project, id: string): Project =>
   touch({

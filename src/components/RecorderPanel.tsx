@@ -13,9 +13,13 @@ const pickRecorderMimeType = () => {
 
 export const RecorderPanel = () => {
   const setRecording = useEditorStore((state) => state.setRecording);
+  const hasRecording = useEditorStore((state) =>
+    Boolean(state.mediaBlob || state.project.media.blobId || state.project.assets.screenVideo?.blobId)
+  );
   const [recorderState, setRecorderState] = useState<RecorderState>("idle");
   const [includeMic, setIncludeMic] = useState(true);
   const [includeCamera, setIncludeCamera] = useState(false);
+  const [showReplaceConfirm, setShowReplaceConfirm] = useState(false);
   const [countdown, setCountdown] = useState(3);
   const [error, setError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -35,6 +39,7 @@ export const RecorderPanel = () => {
   );
 
   const beginCapture = async () => {
+    setShowReplaceConfirm(false);
     setError(null);
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
@@ -63,6 +68,15 @@ export const RecorderPanel = () => {
       setError(captureError instanceof Error ? captureError.message : "Unable to start capture.");
       setRecorderState("idle");
     }
+  };
+
+  const requestCapture = () => {
+    if (hasRecording) {
+      setError(null);
+      setShowReplaceConfirm(true);
+      return;
+    }
+    void beginCapture();
   };
 
   const startBlobRecorder = (stream: MediaStream) => {
@@ -203,7 +217,7 @@ export const RecorderPanel = () => {
         {recorderState === "idle" && (
           <button
             className="flex h-10 flex-1 items-center justify-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-white transition hover:bg-blue-500"
-            onClick={beginCapture}
+            onClick={requestCapture}
           >
             <MonitorUp size={16} />
             Record
@@ -243,6 +257,29 @@ export const RecorderPanel = () => {
           </>
         )}
       </div>
+
+      {showReplaceConfirm && recorderState === "idle" && (
+        <div className="mt-3 rounded-md border border-yellow-300/30 bg-yellow-300/10 p-3 text-xs text-mist/75">
+          <p className="font-semibold text-yellow-100">Replace current recording?</p>
+          <p className="mt-1 text-mist/60">The new recording will clear existing clips, zooms, and captions.</p>
+          <div className="mt-3 flex gap-2">
+            <button
+              className="h-8 flex-1 rounded-md bg-accent px-3 font-semibold text-white transition hover:bg-blue-500"
+              type="button"
+              onClick={() => void beginCapture()}
+            >
+              Replace
+            </button>
+            <button
+              className="h-8 flex-1 rounded-md border border-line bg-rail px-3 font-semibold text-mist transition hover:border-mist/35"
+              type="button"
+              onClick={() => setShowReplaceConfirm(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && <p className="mt-3 rounded-md border border-red-500/30 bg-red-500/10 p-2 text-xs text-red-200">{error}</p>}
     </section>

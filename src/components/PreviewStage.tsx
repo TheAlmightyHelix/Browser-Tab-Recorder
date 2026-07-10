@@ -1,8 +1,30 @@
 import { Redo2, Undo2 } from "lucide-react";
 import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { useEditorStore } from "../store/editorStore";
+import { normalizeCaptionFontSize } from "../lib/projectOps";
 import { activeZoomTransformAtTime } from "../lib/zoomInterpolation";
 import { IconButton } from "./IconButton";
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+const aspectRatioValue: Record<string, number> = {
+  "16:9": 16 / 9,
+  "9:16": 9 / 16,
+  "1:1": 1,
+  "4:3": 4 / 3
+};
+
+const zoomCropSize = (sourceWidth: number, sourceHeight: number, targetAspect: number, scale: number) => {
+  const sourceAspect = sourceWidth / sourceHeight;
+  const maxWidth = sourceAspect >= targetAspect ? sourceHeight * targetAspect : sourceWidth;
+  const maxHeight = sourceAspect >= targetAspect ? sourceHeight : sourceWidth / targetAspect;
+  const normalizedScale = clamp(scale, 1, 3);
+  return {
+    maxWidth,
+    sourceWidth: maxWidth / normalizedScale,
+    sourceHeight: maxHeight / normalizedScale
+  };
+};
 
 const aspectClass: Record<string, string> = {
   "16:9": "aspect-video",
@@ -28,6 +50,8 @@ export const PreviewStage = () => {
     canRedo,
     undo,
     redo,
+    beginTimelineEdit,
+    endTimelineEdit,
     setCurrentTime,
     setPlaying,
     setMediaDuration,
@@ -56,17 +80,30 @@ export const PreviewStage = () => {
     willChange: "transform",
     backfaceVisibility: "hidden"
   };
-  const selectedMarker = selectedZoom
-    ? {
-        left:
-          activeZoomTransform.zoom?.id === selectedZoom.id && mediaSize.width
-            ? `${((selectedZoom.x / 100) * mediaSize.width * activeTransform.scale + activeTransform.x) / mediaSize.width * 100}%`
-            : `${selectedZoom.x}%`,
-        top:
-          activeZoomTransform.zoom?.id === selectedZoom.id && mediaSize.height
-            ? `${((selectedZoom.y / 100) * mediaSize.height * activeTransform.scale + activeTransform.y) / mediaSize.height * 100}%`
-            : `${selectedZoom.y}%`
-      }
+  const targetAspect = aspectRatioValue[project.style.aspectRatio] ?? 16 / 9;
+  const activeCaptionFontSize = activeCaption ? clamp(normalizeCaptionFontSize(activeCaption.fontSize) / 3.2, 12, 30) : 14;
+  const selectedZoomBox = selectedZoom && mediaSize.width && mediaSize.height
+    ? zoomCropSize(mediaSize.width, mediaSize.height, targetAspect, selectedZoom.scale)
+    : null;
+  const selectedZoomBoxStyle: CSSProperties | null = selectedZoomBox
+    ? (() => {
+        const sourceLeft = clamp(
+          (selectedZoom!.x / 100) * mediaSize.width - selectedZoomBox.sourceWidth / 2,
+          0,
+          mediaSize.width - selectedZoomBox.sourceWidth
+        );
+        const sourceTop = clamp(
+          (selectedZoom!.y / 100) * mediaSize.height - selectedZoomBox.sourceHeight / 2,
+          0,
+          mediaSize.height - selectedZoomBox.sourceHeight
+        );
+        return {
+          left: `${sourceLeft * activeTransform.scale + activeTransform.x}px`,
+          top: `${sourceTop * activeTransform.scale + activeTransform.y}px`,
+          width: `${selectedZoomBox.sourceWidth * activeTransform.scale}px`,
+          height: `${selectedZoomBox.sourceHeight * activeTransform.scale}px`
+        };
+      })()
     : null;
   const projectTitle = project.name.trim() || "Untitled recording";
 
@@ -115,17 +152,119 @@ export const PreviewStage = () => {
     return () => observer.disconnect();
   }, [mediaUrl]);
 
-  const setZoomTargetFromClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!selectedZoom || !mediaFrameRef.current || !mediaSize.width || !mediaSize.height) return;
+  const sourcePointFromClient = (clientX: number, clientY: number) => {
+    if (!mediaFrameRef.current || !mediaSize.width || !mediaSize.height) return null;
     const rect = mediaFrameRef.current.getBoundingClientRect();
-    const visualX = event.clientX - rect.left;
-    const visualY = event.clientY - rect.top;
+    const visualX = clientX - rect.left;
+    const visualY = clientY - rect.top;
     const sourceX = (visualX - activeTransform.x) / activeTransform.scale;
     const sourceY = (visualY - activeTransform.y) / activeTransform.scale;
+    return {
+      x: clamp(sourceX, 0, mediaSize.width),
+      y: clamp(sourceY, 0, mediaSize.height)
+    };
+  };
+
+  const updateSelectedZoomBox = (sourceLeft: number, sourceTop: number, sourceWidth: number) => {
+    if (!selectedZoom || !mediaSize.width || !mediaSize.height) return;
+    const baseCrop = zoomCropSize(mediaSize.width, mediaSize.height, targetAspect, 1);
+    const clampedWidth = clamp(sourceWidth, baseCrop.maxWidth / 3, baseCrop.maxWidth);
+    const sourceHeight = clampedWidth / targetAspect;
+    const left = clamp(sourceLeft, 0, mediaSize.width - clampedWidth);
+    const top = clamp(sourceTop, 0, mediaSize.height - sourceHeight);
+
     updateZoom(selectedZoom.id, {
-      x: Math.min(100, Math.max(0, (sourceX / mediaSize.width) * 100)),
-      y: Math.min(100, Math.max(0, (sourceY / mediaSize.height) * 100))
+      scale: Number((baseCrop.maxWidth / clampedWidth).toFixed(2)),
+      x: Number((((left + clampedWidth / 2) / mediaSize.width) * 100).toFixed(2)),
+      y: Number((((top + sourceHeight / 2) / mediaSize.height) * 100).toFixed(2))
     });
+  };
+
+  const beginZoomBoxMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!selectedZoom || !selectedZoomBox || !selectedZoomBoxStyle) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pointerStart = sourcePointFromClient(event.clientX, event.clientY);
+    if (!pointerStart) return;
+    beginTimelineEdit();
+    const startLeft = clamp(
+      (selectedZoom.x / 100) * mediaSize.width - selectedZoomBox.sourceWidth / 2,
+      0,
+      mediaSize.width - selectedZoomBox.sourceWidth
+    );
+    const startTop = clamp(
+      (selectedZoom.y / 100) * mediaSize.height - selectedZoomBox.sourceHeight / 2,
+      0,
+      mediaSize.height - selectedZoomBox.sourceHeight
+    );
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const nextPointer = sourcePointFromClient(moveEvent.clientX, moveEvent.clientY);
+      if (!nextPointer) return;
+      updateSelectedZoomBox(
+        startLeft + nextPointer.x - pointerStart.x,
+        startTop + nextPointer.y - pointerStart.y,
+        selectedZoomBox.sourceWidth
+      );
+    };
+    const handleUp = () => {
+      endTimelineEdit();
+      target.removeEventListener("pointermove", handleMove);
+      target.removeEventListener("pointerup", handleUp);
+      target.removeEventListener("pointercancel", handleUp);
+    };
+
+    target.addEventListener("pointermove", handleMove);
+    target.addEventListener("pointerup", handleUp);
+    target.addEventListener("pointercancel", handleUp);
+  };
+
+  const beginZoomBoxResize = (edge: "left" | "right") => (event: React.PointerEvent<HTMLSpanElement>) => {
+    if (!selectedZoom || !selectedZoomBox) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pointerStart = sourcePointFromClient(event.clientX, event.clientY);
+    if (!pointerStart) return;
+    beginTimelineEdit();
+    const startLeft = clamp(
+      (selectedZoom.x / 100) * mediaSize.width - selectedZoomBox.sourceWidth / 2,
+      0,
+      mediaSize.width - selectedZoomBox.sourceWidth
+    );
+    const startTop = clamp(
+      (selectedZoom.y / 100) * mediaSize.height - selectedZoomBox.sourceHeight / 2,
+      0,
+      mediaSize.height - selectedZoomBox.sourceHeight
+    );
+    const startWidth = selectedZoomBox.sourceWidth;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const nextPointer = sourcePointFromClient(moveEvent.clientX, moveEvent.clientY);
+      if (!nextPointer) return;
+      const delta = nextPointer.x - pointerStart.x;
+      const centerY = startTop + selectedZoomBox.sourceHeight / 2;
+      if (edge === "left") {
+        const nextWidth = startWidth - delta;
+        updateSelectedZoomBox(startLeft + delta, centerY - nextWidth / targetAspect / 2, nextWidth);
+        return;
+      }
+      const nextWidth = startWidth + delta;
+      updateSelectedZoomBox(startLeft, centerY - nextWidth / targetAspect / 2, nextWidth);
+    };
+    const handleUp = () => {
+      endTimelineEdit();
+      target.removeEventListener("pointermove", handleMove);
+      target.removeEventListener("pointerup", handleUp);
+      target.removeEventListener("pointercancel", handleUp);
+    };
+
+    target.addEventListener("pointermove", handleMove);
+    target.addEventListener("pointerup", handleUp);
+    target.addEventListener("pointercancel", handleUp);
   };
 
   return (
@@ -156,8 +295,8 @@ export const PreviewStage = () => {
                 <div className="absolute left-4 top-4 z-20 rounded-md border border-yellow-300/40 bg-black/70 px-3 py-2 text-xs text-mist shadow-frame backdrop-blur">
                   <div className="flex items-start gap-3">
                     <div>
-                      <p className="font-medium text-yellow-200">Set zoom target</p>
-                      <p className="text-mist/60">Click the point you want centered during this zoom.</p>
+                      <p className="font-medium text-yellow-200">Adjust zoom</p>
+                      <p className="text-mist/60">{selectedZoom.scale}x</p>
                     </div>
                     <button
                       className="rounded border border-mist/20 px-2 py-1 text-[11px] text-mist/70 transition hover:border-mist/45 hover:text-mist"
@@ -171,8 +310,7 @@ export const PreviewStage = () => {
               )}
               <div
                 ref={mediaFrameRef}
-                className={selectedZoom ? "relative max-h-full max-w-full cursor-crosshair" : "relative max-h-full max-w-full"}
-                onClick={setZoomTargetFromClick}
+                className={selectedZoom ? "relative max-h-full max-w-full" : "relative max-h-full max-w-full"}
               >
                 <video
                   ref={videoRef}
@@ -189,19 +327,24 @@ export const PreviewStage = () => {
                     }
                   }}
                 />
-                {selectedZoom && selectedMarker && (
-                  <>
-                    <div
-                      className="pointer-events-none absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-yellow-300 bg-black/20 shadow-frame"
-                      style={selectedMarker}
+                {selectedZoom && selectedZoomBoxStyle && (
+                  <div
+                    className="absolute z-30 cursor-move rounded-sm border-2 border-yellow-300 bg-yellow-300/10 shadow-[0_0_0_9999px_rgba(0,0,0,0.22)]"
+                    style={selectedZoomBoxStyle}
+                    title="Drag to pan the zoom. Drag side handles to resize."
+                    onPointerDown={beginZoomBoxMove}
+                  >
+                    <span
+                      className="absolute -left-1 top-1/2 h-8 w-2 -translate-y-1/2 cursor-ew-resize rounded bg-yellow-300"
+                      aria-label="Resize zoom box left"
+                      onPointerDown={beginZoomBoxResize("left")}
                     />
-                    <div
-                      className="pointer-events-none absolute -translate-x-1/2 translate-y-3 rounded bg-yellow-300 px-2 py-1 text-[11px] font-semibold text-ink"
-                      style={selectedMarker}
-                    >
-                      Zoom target
-                    </div>
-                  </>
+                    <span
+                      className="absolute -right-1 top-1/2 h-8 w-2 -translate-y-1/2 cursor-ew-resize rounded bg-yellow-300"
+                      aria-label="Resize zoom box right"
+                      onPointerDown={beginZoomBoxResize("right")}
+                    />
+                  </div>
                 )}
               </div>
             </>
@@ -228,7 +371,10 @@ export const PreviewStage = () => {
             />
           )}
           {activeCaption && (
-            <div className="absolute bottom-8 max-w-[70%] rounded-md bg-black/70 px-4 py-2 text-center text-sm font-medium text-white">
+            <div
+              className="absolute bottom-8 max-w-[70%] rounded-md bg-black/70 px-4 py-2 text-center font-medium text-white"
+              style={{ fontSize: `${activeCaptionFontSize}px`, lineHeight: 1.2 }}
+            >
               {activeCaption.text}
             </div>
           )}

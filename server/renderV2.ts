@@ -2,6 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_pro
 import fs from "node:fs";
 import path from "node:path";
 import sharp, { OverlayOptions } from "sharp";
+import { normalizeCaptionFontSize } from "../src/lib/projectOps";
 import { activeZoomTransformAtTime } from "../src/lib/zoomInterpolation";
 import { Project, Segment } from "../src/types/project";
 import type { RenderJob } from "./render";
@@ -171,8 +172,8 @@ const hexToRgba = (hex: string) => {
 const escapeXml = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-const wrapCaption = (text: string, canvasWidth: number) => {
-  const maxChars = Math.max(18, Math.floor(canvasWidth / 28));
+const wrapCaption = (text: string, canvasWidth: number, fontSize: number) => {
+  const maxChars = Math.max(18, Math.floor(canvasWidth / (fontSize * 0.6)));
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const lines: string[] = [];
   let line = "";
@@ -192,8 +193,8 @@ const wrapCaption = (text: string, canvasWidth: number) => {
 const captionSvg = (project: Project, frame: RenderFramePlanItem, width: number, height: number) => {
   const caption = project.captions.find((item) => frame.sourceTime >= item.start && frame.sourceTime <= item.end);
   if (!caption?.text.trim()) return null;
-  const lines = wrapCaption(caption.text, width);
-  const fontSize = Math.max(28, Math.round(width * 0.028));
+  const fontSize = Math.round(normalizeCaptionFontSize(caption.fontSize));
+  const lines = wrapCaption(caption.text, width, fontSize);
   const lineHeight = Math.round(fontSize * 1.25);
   const blockHeight = lineHeight * lines.length + 26;
   const y = height - Math.max(48, Math.round(height * 0.07)) - blockHeight / 2;

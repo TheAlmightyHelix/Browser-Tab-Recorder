@@ -8,6 +8,7 @@ import {
   clearProjectRecording,
   setMediaDuration,
   splitSegment,
+  updateCaption,
   updateExportSettings,
   updateSegment,
   updateStyle,
@@ -65,9 +66,25 @@ describe("projectOps", () => {
     expect(project.zoomKeyframes[0].scale).toBe(1.8);
     expect(project.zoomKeyframes[0].duration).toBe(2.5);
     expect(project.captions[0].text).toBe("New caption");
+    expect(project.captions[0].fontSize).toBe(46);
     expect(project.style.aspectRatio).toBe("9:16");
     expect(project.style.webcam.enabled).toBe(true);
     expect(project.exportSettings).toMatchObject({ fps: 60, quality: "high" });
+  });
+
+  it("inherits settings from previous zooms and captions", () => {
+    let project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 12 } };
+    project = addZoomKeyframe(project, 1);
+    project = updateZoomKeyframe(project, project.zoomKeyframes[0].id, { duration: 1.5, scale: 2.4 });
+    project = addZoomKeyframe(project, 5);
+
+    expect(project.zoomKeyframes[1]).toMatchObject({ duration: 1.5, scale: 2.4 });
+
+    project = addCaption(project, 0);
+    project = updateCaption(project, project.captions[0].id, { fontSize: 64 });
+    project = addCaption(project, 4);
+
+    expect(project.captions[1].fontSize).toBe(64);
   });
 
   it("clamps zoom ranges and keeps valid focus coordinates", () => {
@@ -100,8 +117,47 @@ describe("projectOps", () => {
     );
   });
 
+  it("prevents caption ranges from overlapping", () => {
+    let project = { ...createDefaultProject(), media: { ...createDefaultProject().media, duration: 6 } };
+    project = addCaption(project, 0);
+    project = addCaption(project, 1);
+
+    expect(project.captions).toHaveLength(2);
+    expect(project.captions[1].start).toBeGreaterThanOrEqual(project.captions[0].end);
+
+    const expanded = updateCaption(project, project.captions[0].id, { end: 5 });
+
+    expect(expanded.captions[0].end).toBeLessThanOrEqual(expanded.captions[1].start);
+  });
+
   it("clears recording-specific project data", () => {
-    let project: Project = { ...createDefaultProject(), media: { ...createDefaultProject().media, blobId: "blob_1", duration: 10 } };
+    let project: Project = {
+      ...createDefaultProject(),
+      media: { ...createDefaultProject().media, blobId: "blob_1", duration: 10 },
+      assets: {
+        screenVideo: {
+          role: "screenVideo",
+          blobId: "blob_1",
+          fileName: "screen.webm",
+          mimeType: "video/webm",
+          duration: 10,
+          width: 1920,
+          height: 1080,
+          startOffset: 0,
+          hasAudio: true
+        },
+        cameraVideo: {
+          role: "cameraVideo",
+          blobId: "blob_2",
+          fileName: "camera.webm",
+          mimeType: "video/webm",
+          duration: 10,
+          width: 1280,
+          height: 720,
+          startOffset: 0
+        }
+      }
+    };
     project = addSegment(project, 0, 10);
     project = addZoomKeyframe(project, 2);
     project = addCaption(project, 3);
@@ -110,6 +166,7 @@ describe("projectOps", () => {
 
     expect(cleared.media.blobId).toBeNull();
     expect(cleared.media.duration).toBe(0);
+    expect(cleared.assets).toEqual({});
     expect(cleared.segments).toHaveLength(0);
     expect(cleared.zoomKeyframes).toHaveLength(0);
     expect(cleared.captions).toHaveLength(0);

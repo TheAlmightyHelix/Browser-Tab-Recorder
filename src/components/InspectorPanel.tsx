@@ -1,5 +1,6 @@
 import { ChevronDown, Download, Scissors, Square, Trash2 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { MAX_CAPTION_FONT_SIZE, MIN_CAPTION_FONT_SIZE, normalizeCaptionFontSize } from "../lib/projectOps";
 import { useEditorStore } from "../store/editorStore";
 import { Field, Input, Select } from "./Field";
 import { IconButton } from "./IconButton";
@@ -119,6 +120,7 @@ export const InspectorPanel = () => {
   } = useEditorStore();
   const [job, setJob] = useState<RenderJob | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const captionTextRef = useRef<HTMLTextAreaElement | null>(null);
   const [openSections, setOpenSections] = useState<OpenSections>(() => ({
     project: true,
     frame: true,
@@ -155,6 +157,19 @@ export const InspectorPanel = () => {
       export: Boolean(mediaBlob)
     });
   }, [cameraBlob, mediaBlob, selectedCaptionId, selectedSegmentId, selectedZoomId]);
+
+  useEffect(() => {
+    if (!selectedCaptionId || !openSections.captions) return undefined;
+    const focusCaptionText = () => {
+      captionTextRef.current?.focus();
+      captionTextRef.current?.select();
+    };
+    const firstFrame = window.requestAnimationFrame(() => {
+      focusCaptionText();
+      window.setTimeout(focusCaptionText, 0);
+    });
+    return () => window.cancelAnimationFrame(firstFrame);
+  }, [openSections.captions, selectedCaptionId]);
 
   const toggleSection = (id: SectionId) => {
     setOpenSections((current) => ({ ...current, [id]: !current[id] }));
@@ -464,8 +479,19 @@ export const InspectorPanel = () => {
                   onChange={(event) => updateCaption(selectedCaption.id, { end: Number(event.target.value) })}
                 />
               </Field>
+              <Field label="Size">
+                <Input
+                  type="number"
+                  min={MIN_CAPTION_FONT_SIZE}
+                  max={MAX_CAPTION_FONT_SIZE}
+                  step={2}
+                  value={formatNumber(normalizeCaptionFontSize(selectedCaption.fontSize), 0)}
+                  onChange={(event) => updateCaption(selectedCaption.id, { fontSize: Number(event.target.value) })}
+                />
+              </Field>
             </div>
             <textarea
+              ref={captionTextRef}
               className="min-h-20 w-full min-w-0 rounded-md border border-line bg-ink p-3 text-sm text-mist outline-none focus:border-accent"
               value={selectedCaption.text}
               onChange={(event) => updateCaption(selectedCaption.id, { text: event.target.value })}

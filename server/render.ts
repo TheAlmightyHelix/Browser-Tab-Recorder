@@ -2,6 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_pro
 import fs from "node:fs";
 import path from "node:path";
 import { Project } from "../src/types/project";
+import { normalizeCaptionFontSize } from "../src/lib/projectOps";
 import { ZoomTransform, zoomTransformAtTime, zoomTransitionDuration } from "../src/lib/zoomInterpolation";
 import { renderWithCompositorV2 } from "./renderV2";
 
@@ -38,6 +39,13 @@ const crfFor = (quality: Project["exportSettings"]["quality"]) => {
   return "22";
 };
 
+const aspectValueFor = (aspectRatio: Project["style"]["aspectRatio"]) => {
+  if (aspectRatio === "9:16") return 9 / 16;
+  if (aspectRatio === "1:1") return 1;
+  if (aspectRatio === "4:3") return 4 / 3;
+  return 16 / 9;
+};
+
 const finiteNumber = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback);
 
 const ffTime = (seconds: number) => {
@@ -70,6 +78,7 @@ const toAssTime = (seconds: number) => {
     .padStart(2, "0")}`;
 };
 
+const escapeAssText = (text: string) => text.replace(/[{}]/g, "").replace(/\n/g, "\\N");
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const ffExprNumber = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback).toFixed(6);
 const filterAvailability = new Map<string, boolean>();
@@ -135,14 +144,20 @@ export const probeInputMedia = (inputPath: string): InputMediaProbe | null => {
   }
 };
 
-export const buildZoomCropFilter = (zoom: Pick<ZoomTransform, "scale" | "x" | "y"> & { disabled?: boolean; duration?: number }) => {
+export const buildZoomCropFilter = (
+  zoom: Pick<ZoomTransform, "scale" | "x" | "y"> & { disabled?: boolean; duration?: number },
+  targetAspectRatio: Project["style"]["aspectRatio"] = "16:9"
+) => {
   if (zoom.disabled || zoom.scale <= 1.001 || zoom.duration === 0) return null;
 
   const scale = ffExprNumber(clamp(zoom.scale, 1, 3), 1);
+  const targetAspect = ffExprNumber(aspectValueFor(targetAspectRatio), 16 / 9);
   const centerX = ffExprNumber(clamp(zoom.x, 0, 100) / 100, 0.5);
   const centerY = ffExprNumber(clamp(zoom.y, 0, 100) / 100, 0.5);
-  const cropWidth = `iw/${scale}`;
-  const cropHeight = `ih/${scale}`;
+  const maxCropWidth = `if(gte(iw/ih\\,${targetAspect})\\,ih*${targetAspect}\\,iw)`;
+  const maxCropHeight = `if(gte(iw/ih\\,${targetAspect})\\,ih\\,iw/${targetAspect})`;
+  const cropWidth = `(${maxCropWidth})/${scale}`;
+  const cropHeight = `(${maxCropHeight})/${scale}`;
   const cropX = `min(max(iw*${centerX}-(${cropWidth})/2\\,0)\\,iw-(${cropWidth}))`;
   const cropY = `min(max(ih*${centerY}-(${cropHeight})/2\\,0)\\,ih-(${cropHeight}))`;
 
@@ -255,7 +270,10 @@ export const writeSubtitleFile = (project: Project, renderDir: string) => {
   if (project.captions.length === 0) return null;
   const subtitlePath = path.join(renderDir, "captions.ass");
   const body = project.captions
-    .map((caption) => `Dialogue: 0,${toAssTime(caption.start)},${toAssTime(caption.end)},Default,,0,0,0,,${caption.text.replace(/\n/g, "\\N")}`)
+    .map((caption) => {
+      const fontSize = Math.round(normalizeCaptionFontSize(caption.fontSize));
+      return `Dialogue: 0,${toAssTime(caption.start)},${toAssTime(caption.end)},Default,,0,0,0,,{\\fs${fontSize}}${escapeAssText(caption.text)}`;
+    })
     .join("\n");
   fs.writeFileSync(
     subtitlePath,
@@ -322,7 +340,7 @@ export const buildFfmpegArgs = (inputPath: string, outputPath: string, project: 
   slices.forEach((slice, index) => {
     const speed = Math.max(0.25, Math.min(4, slice.speed || 1));
     const zoomTransform = slice.zoom && slice.zoomSampleTime !== null ? zoomTransformAtTime(slice.zoom, slice.zoomSampleTime) : null;
-    const zoomCropFilter = zoomTransform ? buildZoomCropFilter(zoomTransform) : null;
+    const zoomCropFilter = zoomTransform ? buildZoomCropFilter(zoomTransform, renderProject.style.aspectRatio) : null;
     const sourceVideoFilters = [
       `trim=start=${ffTime(slice.start)}:end=${ffTime(slice.end)}`,
       `setpts=(PTS-STARTPTS)/${speed.toFixed(3)}`,

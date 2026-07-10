@@ -57,6 +57,7 @@ describe("render helpers", () => {
     };
 
     const filter = buildZoomCropFilter(project.zoomKeyframes[0]);
+    const portraitFilter = buildZoomCropFilter(project.zoomKeyframes[0], "9:16");
     const slices = buildRenderSlices(project);
     const interpolatedSlices = buildRenderSlices(project, null, 30);
     const args = buildFfmpegArgs("/tmp/in.webm", "/tmp/out.mp4", project, dir).join(" ");
@@ -68,13 +69,15 @@ describe("render helpers", () => {
     ]);
     expect(interpolatedSlices.length).toBeGreaterThan(slices.length);
     expect(filter).toContain("crop=");
+    expect(filter).toContain("1.777778");
+    expect(portraitFilter).toContain("0.562500");
     expect(filter).toContain("0.250000");
     expect(filter).toContain("0.600000");
     expect(args).toContain("trim=start=0:end=2");
     expect(args).toContain("trim=start=2:end=2.033333");
     expect(args).toContain("trim=start=5:end=10");
-    expect(args).toMatch(/crop=w='iw\/1\.\d+'/);
-    expect(args).toContain("crop=w='iw/2.000000'");
+    expect(args).toContain("crop=w='(if(gte(iw/ih\\,1.777778)\\,ih*1.777778\\,iw))/1.");
+    expect(args).toContain("crop=w='(if(gte(iw/ih\\,1.777778)\\,ih*1.777778\\,iw))/2.000000'");
     expect(args).toContain("setsar=1");
     expect(args.match(/fps=30/g)!.length).toBeGreaterThan(1);
     expect(args.indexOf("setpts=N/(30*TB)")).toBeGreaterThan(args.indexOf("concat=n="));
@@ -87,13 +90,14 @@ describe("render helpers", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "render-test-"));
     const project = {
       ...createDefaultProject(),
-      captions: [{ id: "cap", start: 1, end: 2, text: "Line one\nLine two" }]
+      captions: [{ id: "cap", start: 1, end: 2, text: "Line one\nLine two", fontSize: 62 }]
     };
 
     const subtitlePath = writeSubtitleFile(project, dir);
 
     expect(subtitlePath).toBeTruthy();
-    expect(fs.readFileSync(subtitlePath!, "utf8")).toContain("Line one\\NLine two");
+    const subtitleText = fs.readFileSync(subtitlePath!, "utf8");
+    expect(subtitleText).toContain("{\\fs62}Line one\\NLine two");
   });
 
   it("uses actual input streams instead of stale project audio metadata", () => {

@@ -229,6 +229,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
   setProjectName: (name) => commitProject(touch({ ...get().project, name })),
 
   setRecording: async (blob, metadata, camera) => {
+    const previousProject = get().project;
+    const previousBlobIds = new Set(
+      [previousProject.media.blobId, ...Object.values(previousProject.assets ?? {}).map((asset) => asset?.blobId)].filter(Boolean) as string[]
+    );
     const blobId = `blob_${crypto.randomUUID()}`;
     await saveBlob(blobId, blob);
     const cameraBlobId = camera ? `blob_${crypto.randomUUID()}` : null;
@@ -237,29 +241,29 @@ export const useEditorStore = create<EditorState>((set, get) => {
       const cameraUrl = get().cameraUrl;
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       if (cameraUrl) URL.revokeObjectURL(cameraUrl);
+      const replacementProject = clearProjectRecording(project);
       const next = setMediaDuration(
         touch({
-          ...project,
+          ...replacementProject,
           media: {
-            ...project.media,
+            ...replacementProject.media,
             ...metadata,
             blobId,
             fileName: metadata.fileName ?? "recording.webm",
             mimeType: blob.type,
-            hasAudio: metadata.hasAudio ?? project.media.hasAudio
+            hasAudio: metadata.hasAudio ?? false
           },
           assets: {
-            ...(project.assets ?? {}),
             screenVideo: {
               role: "screenVideo",
               blobId,
               fileName: metadata.fileName ?? "recording.webm",
               mimeType: blob.type,
-              duration: metadata.duration ?? project.media.duration,
-              width: metadata.width ?? project.media.width,
-              height: metadata.height ?? project.media.height,
+              duration: metadata.duration ?? 0,
+              width: metadata.width ?? replacementProject.media.width,
+              height: metadata.height ?? replacementProject.media.height,
               startOffset: 0,
-              hasAudio: metadata.hasAudio ?? project.media.hasAudio
+              hasAudio: metadata.hasAudio ?? false
             },
             ...(cameraBlobId && camera
               ? {
@@ -268,19 +272,25 @@ export const useEditorStore = create<EditorState>((set, get) => {
                     blobId: cameraBlobId,
                     fileName: camera.metadata.fileName ?? "camera.webm",
                     mimeType: camera.blob.type,
-                    duration: camera.metadata.duration ?? metadata.duration ?? project.media.duration,
+                    duration: camera.metadata.duration ?? metadata.duration ?? 0,
                     width: camera.metadata.width ?? 1280,
                     height: camera.metadata.height ?? 720,
                     startOffset: 0
                   }
                 }
-              : {})
+            : {})
           }
         }),
-        metadata.duration ?? project.media.duration
+        metadata.duration ?? 0
       );
       const nextUrl = replaceMediaUrl(URL.createObjectURL(blob));
       const nextCameraUrl = camera ? replaceMediaUrl(URL.createObjectURL(camera.blob)) : null;
+      const staleBlobIds = [...previousBlobIds].filter((existingBlobId) => existingBlobId !== blobId && existingBlobId !== cameraBlobId);
+      if (staleBlobIds.length > 0) {
+        void Promise.all(staleBlobIds.map((existingBlobId) => deleteBlob(existingBlobId))).catch((error) => {
+          console.error("Unable to delete replaced recording blobs.", error);
+        });
+      }
       persistProject(next);
       return {
         project: next,
@@ -289,10 +299,15 @@ export const useEditorStore = create<EditorState>((set, get) => {
         cameraBlob: camera?.blob ?? null,
         cameraUrl: nextCameraUrl,
         recordingSavedAt: Date.now(),
+        currentTime: 0,
+        isPlaying: false,
         undoStack: [],
         redoStack: [],
         canUndo: false,
-        canRedo: false
+        canRedo: false,
+        selectedSegmentId: null,
+        selectedZoomId: null,
+        selectedCaptionId: null
       };
     });
   },
@@ -369,9 +384,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
   selectZoom: (selectedZoomId) => set({ selectedZoomId, selectedSegmentId: null, selectedCaptionId: null }),
   addCaption: (time) =>
     {
-      const next = addCaption(get().project, time);
+      const project = get().project;
+      const next = addCaption(project, time);
+      const newCaption = next.captions.find((caption) => !project.captions.some((existing) => existing.id === caption.id));
       commitProject(next, {
-        selectedCaptionId: next.captions.at(-1)?.id ?? null,
+        selectedCaptionId: newCaption?.id ?? null,
         selectedSegmentId: null,
         selectedZoomId: null
       });
